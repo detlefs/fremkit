@@ -110,6 +110,8 @@ export class CompanionMusic implements CompanionMusicHandler {
   private readonly cover: Limiter
   /** The cover state last handed to `cover`: its key, and whether it had come in. */
   private coverSeen = 'none'
+  /** The cover last asked of the cache: only the shown track's is ever fetched. */
+  private coverWanted: string | null = null
 
   constructor(opts: CompanionMusicOptions) {
     const now = opts.now ?? Date.now
@@ -132,7 +134,6 @@ export class CompanionMusic implements CompanionMusicHandler {
     // Only a connected install is heard: a state after `forget` is from a socket that is gone.
     if (!this.installs.has(deviceId)) return
     this.installs.set(deviceId, track)
-    if (track?.artwork) void this.artwork.want(track.artwork, () => this.checkCover())
     this.track.run()
     this.checkCover()
   }
@@ -193,9 +194,19 @@ export class CompanionMusic implements CompanionMusicHandler {
     return best
   }
 
-  /** Publishes the cover channel when the shown cover is another one, or has just come in. */
+  /**
+   * Fetches the shown cover, and only that one: a page's other artwork, or another install's, never
+   * reaches the network. Publishes the cover channel when the shown cover is another one, or has
+   * just come in.
+   */
   private checkCover(): void {
-    this.artwork.pin(this.shown()?.track.artwork ?? null)
+    const url = this.shown()?.track.artwork ?? null
+    // Pinned first: the cache drops a queued fetch that is no longer the pinned cover.
+    this.artwork.pin(url)
+    if (url !== this.coverWanted) {
+      this.coverWanted = url
+      if (url) void this.artwork.want(url, () => this.checkCover())
+    }
     const { key, artwork } = this.coverSnapshot()
     const seen = key === null ? 'none' : `${key}:${artwork === null ? 'waiting' : 'in'}`
     if (seen === this.coverSeen) return

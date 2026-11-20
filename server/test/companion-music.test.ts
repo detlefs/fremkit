@@ -261,6 +261,18 @@ describe('CompanionMusic and the cover cache', () => {
     expect(art.pinned.at(-1)).toBeNull()
   })
 
+  it("fetches only the shown track's cover: another install's is asked once it shows", () => {
+    const art = stubArtwork()
+    const { music } = setup(art)
+    music.connect(A)
+    music.connect(B)
+    music.onState(A, track({ tabId: 1, startedAt: 5_000, artwork: 'https://img.example.com/shown.jpg' }))
+    music.onState(B, track({ tabId: 2, startedAt: 2_000, artwork: 'https://img.example.com/hidden.jpg' }))
+    expect([...art.waiting.keys()]).toEqual(['https://img.example.com/shown.jpg'])
+    music.forget(A)
+    expect([...art.waiting.keys()]).toEqual(['https://img.example.com/shown.jpg', 'https://img.example.com/hidden.jpg'])
+  })
+
   it('keeps the shown cover however many others the cache fetches meanwhile', async () => {
     const fetch = vi.fn(async () => new Response(new Uint8Array([1]), { status: 200, headers: { 'content-type': 'image/png' } }))
     const cache = createArtworkCache({ fetch, isPrivate: async () => false })
