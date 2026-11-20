@@ -52,6 +52,9 @@ export interface CompanionState {
 /**
  * Fremmusic's side of the session: told when an install says hello, each `music.state` it sends,
  * and when it goes (socket closed, unpaired, or a protocol this server does not speak).
+ * `connect` and `forget` must be idempotent: `connect` runs again on each hello (a socket replaced
+ * or a server restart), and `forget` fires on every disconnect, including ids that never said hello
+ * or were already forgotten.
  */
 export interface CompanionMusicHandler {
   connect(deviceId: string): void

@@ -549,7 +549,7 @@ export function parseExtensionMessage(raw: string): ExtensionMessage | null {
 const DEV_MESSAGE_TYPES: ReadonlySet<unknown> = new Set(['dev.tabs', 'modules', 'ping', 'dev.report', 'dev.open.done', 'dev.shot'])
 
 /** Fremmusic's messages: likewise, a `music.state` that fails its schema is dropped whole, the socket kept. */
-export const MUSIC_MESSAGE_TYPES: ReadonlySet<string> = new Set(['music.state'])
+export const MUSIC_MESSAGE_TYPES: ReadonlySet<unknown> = new Set(['music.state'])
 
 /** A `dev.tabs` whose rows are judged one by one. */
 const DevTabsEnvelope = z.strictObject({ type: z.literal('dev.tabs'), tabs: z.array(z.unknown()).max(MAX_DEV_TABS) })
@@ -571,7 +571,7 @@ export function parseAfterHello(raw: string): { msg: ExtensionMessage | null; dr
   const parsed = ExtensionMessageSchema.safeParse(json)
   if (parsed.success) return { msg: parsed.data, dropped: 0 }
   const type = typeof json === 'object' && json !== null ? (json as { type?: unknown }).type : undefined
-  if (!DEV_MESSAGE_TYPES.has(type) && !MUSIC_MESSAGE_TYPES.has(type as string)) return null
+  if (!DEV_MESSAGE_TYPES.has(type) && !MUSIC_MESSAGE_TYPES.has(type)) return null
   if (type !== 'dev.tabs') return { msg: null, dropped: 1 }
   const envelope = DevTabsEnvelope.safeParse(json)
   if (!envelope.success) return { msg: null, dropped: 1 }
