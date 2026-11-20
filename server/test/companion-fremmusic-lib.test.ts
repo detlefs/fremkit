@@ -64,6 +64,25 @@ describe('music lib', () => {
     expect(track({ artwork: 'data:image/webp;base64,AAAA' }).artwork).toBe('data:image/webp;base64,AAAA')
   })
 
+  it("nulls artwork the server's schema would refuse, so the track still goes out", () => {
+    // A data: URL whose body is not clean base64 (the server's DATA_ARTWORK_RE).
+    for (const bad of [
+      'data:image/png;base64,AA AA',
+      'data:image/png;base64,AAAA"><script>',
+      'data:image/png;base64,AA===',
+      'data:image/png;base64,AA=A',
+      'data:image/png;base64,AAAA\n',
+      'data:image/svg+xml;base64,AAAA',
+    ]) expect(track({ artwork: bad }).artwork, bad).toBeNull()
+    expect(track({ artwork: 'data:image/jpeg;base64,' }).artwork).toBe('data:image/jpeg;base64,')
+    expect(track({ artwork: 'data:image/gif;base64,R0lGOD+/AA==' }).artwork).toBe('data:image/gif;base64,R0lGOD+/AA==')
+    // An https: URL that does not parse.
+    for (const bad of ['https://', 'https://[bad/a.jpg', 'https://img.example.com:99999/a.jpg']) {
+      expect(track({ artwork: bad }).artwork, bad).toBeNull()
+    }
+    expect(track({ artwork: 'https://img.example.com/a b.jpg' }).artwork).toBe('https://img.example.com/a b.jpg')
+  })
+
   it('bounds numbers and actions', () => {
     expect(track({ position: NaN }).position).toBeNull()
     expect(track({ position: -1 }).position).toBeNull()

@@ -7,7 +7,18 @@ const MAX_HOST = 253
 const MAX_HTTPS_ARTWORK = 2048
 // The socket caps a message at 65 536 bytes, so a page's own data: image stays well under it.
 const MAX_DATA_ARTWORK = 48000
-const DATA_IMAGE = /^data:image\/(?:jpeg|png|webp|gif|avif);base64,/
+// The server's own check (DATA_ARTWORK_RE in server/src/companion/protocol.ts): a raster type and a
+// clean base64 body. Anything it would refuse is nulled here, so a bad image never costs the track.
+const DATA_IMAGE = /^data:image\/(?:jpeg|png|webp|gif|avif);base64,[A-Za-z0-9+/]*={0,2}$/
+
+/** An https: URL that parses, as the server's schema requires. */
+function isHttpsUrl(value) {
+  try {
+    return new URL(value).protocol === 'https:'
+  } catch {
+    return false
+  }
+}
 
 /** A trimmed string clipped to `max` code points (never half of a surrogate pair); '' for a non-string. */
 function clip(value, max) {
@@ -18,8 +29,8 @@ function clip(value, max) {
 
 function artworkOf(value) {
   if (typeof value !== 'string') return null
-  if (value.startsWith('https://')) return value.length <= MAX_HTTPS_ARTWORK ? value : null
-  if (DATA_IMAGE.test(value)) return value.length <= MAX_DATA_ARTWORK ? value : null
+  if (value.startsWith('https://')) return value.length <= MAX_HTTPS_ARTWORK && isHttpsUrl(value) ? value : null
+  if (value.startsWith('data:')) return value.length <= MAX_DATA_ARTWORK && DATA_IMAGE.test(value) ? value : null
   return null
 }
 
