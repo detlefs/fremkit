@@ -12,7 +12,9 @@ import {
   FREMDEV_FEATURES,
   FREMDEV_PERF_MODULE,
   FREMDEV_SLOW_MODULE,
+  FREMMUSIC_MODULE,
   MAX_MESSAGE_BYTES,
+  MUSIC_MESSAGE_TYPES,
   MAX_SDP,
   MetaSchema,
   PROTOCOL,
@@ -442,6 +444,102 @@ describe('parseExtensionMessage', () => {
         expect(after(JSON.stringify({ type: 'ping' }) + ' '.repeat(MAX_MESSAGE_BYTES))).toBeNull()
       })
     })
+  })
+})
+
+describe('music.state (Fremmusic)', () => {
+  const track = (over: Record<string, unknown> = {}) => ({
+    tabId: 12,
+    startedAt: 1_700_000_000_000,
+    host: 'music.example.com',
+    title: 'A song',
+    artist: 'An artist',
+    album: 'An album',
+    artwork: 'https://img.example.com/cover.jpg',
+    playing: true,
+    position: 42.5,
+    duration: 200,
+    rate: 1,
+    readAt: 1_700_000_001_000,
+    actions: ['play', 'pause', 'previous', 'next', 'seek'],
+    ...over,
+  })
+  const state = (over: Record<string, unknown> = {}) => ({ type: 'music.state', track: track(over) })
+  const after = (m: unknown) => parseAfterHello(JSON.stringify(m))
+
+  it('names its module and its message types', () => {
+    expect(FREMMUSIC_MODULE).toBe('fremmusic')
+    expect([...MUSIC_MESSAGE_TYPES]).toEqual(['music.state'])
+  })
+
+  it('parses a valid state, and a state with no track', () => {
+    expect(parseExtensionMessage(JSON.stringify(state()))).toEqual(state())
+    expect(parseExtensionMessage(JSON.stringify({ type: 'music.state', track: null }))).toEqual({ type: 'music.state', track: null })
+    expect(after(state())).toEqual({ msg: state(), dropped: 0 })
+    expect(after({ type: 'music.state', track: null })).toEqual({ msg: { type: 'music.state', track: null }, dropped: 0 })
+  })
+
+  it('takes the bounds at their limits', () => {
+    const edge = state({
+      title: 'x'.repeat(256),
+      artist: 'y'.repeat(256),
+      album: 'z'.repeat(256),
+      host: 'h'.repeat(253),
+      artwork: 'https://img.example.com/' + 'a'.repeat(2048 - 'https://img.example.com/'.length),
+      position: null,
+      duration: null,
+      actions: [],
+    })
+    expect(after(edge)).toEqual({ msg: edge, dropped: 0 })
+    const data = 'data:image/png;base64,' + 'A'.repeat(48_000 - 'data:image/png;base64,'.length)
+    expect(after(state({ artwork: data }))).toEqual({ msg: state({ artwork: data }), dropped: 0 })
+    expect(after(state({ artwork: null }))).toEqual({ msg: state({ artwork: null }), dropped: 0 })
+  })
+
+  it('counts a title in characters as the extension clips it: 256 emoji pass', () => {
+    const emoji = state({ title: '🎵'.repeat(256) })
+    expect(after(emoji)).toEqual({ msg: emoji, dropped: 0 })
+    expect(after(state({ title: '🎵'.repeat(257) }))).toEqual({ msg: null, dropped: 1 })
+  })
+
+  it('drops a state the schema refuses, counted, rather than refuse the socket', () => {
+    const bad = [
+      state({ title: 'x'.repeat(257) }),
+      state({ artist: 'x'.repeat(257) }),
+      state({ album: 'x'.repeat(257) }),
+      state({ host: 'h'.repeat(254) }),
+      state({ artwork: 'http://img.example.com/cover.jpg' }),
+      state({ artwork: 'javascript:alert(1)' }),
+      state({ artwork: 'https://img.example.com/' + 'a'.repeat(2048) }),
+      state({ artwork: 'data:image/svg+xml;base64,PHN2Zz4=' }),
+      state({ artwork: 'data:image/png;base64,' + 'A'.repeat(48_000) }),
+      state({ actions: ['dance'] }),
+      state({ actions: ['play', 'play', 'play', 'play', 'play', 'play'] }),
+      state({ position: -1 }),
+      state({ duration: -1 }),
+      state({ rate: 0 }),
+      state({ rate: 17 }),
+      state({ tabId: -1 }),
+      state({ tabId: 1.5 }),
+      state({ startedAt: -1 }),
+      state({ playing: 'yes' }),
+      state({ extra: 1 }),
+      { ...state(), extra: 1 },
+      { type: 'music.state' },
+      { type: 'music.state', track: 'now' },
+    ]
+    for (const m of bad) {
+      expect(parseExtensionMessage(JSON.stringify(m)), JSON.stringify(m).slice(0, 120)).toBeNull()
+      expect(after(m), JSON.stringify(m).slice(0, 120)).toEqual({ msg: null, dropped: 1 })
+    }
+  })
+
+  it('drops NaN and Infinity, which JSON carries as null or not at all', () => {
+    // JSON.stringify writes NaN and Infinity as null: position and duration may be null, rate may not.
+    expect(after(state({ rate: NaN }))).toEqual({ msg: null, dropped: 1 })
+    expect(after(state({ readAt: Infinity }))).toEqual({ msg: null, dropped: 1 })
+    expect(parseAfterHello('{"type":"music.state","track":' + JSON.stringify(track()).replace('"position":42.5', '"position":1e999') + '}'))
+      .toEqual({ msg: null, dropped: 1 })
   })
 })
 

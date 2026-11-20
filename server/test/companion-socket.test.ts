@@ -38,6 +38,8 @@ let app: FastifyInstance
 let store: DeviceStore
 let session: CompanionSession
 let dev: CompanionDev
+/** What the session handed the music handler: [deviceId, track]. */
+let musicStates: unknown[][]
 let port: number
 
 interface Client {
@@ -106,7 +108,7 @@ async function proven(token: string, origin = ORIGIN): Promise<Client> {
 async function hello(token: string, installId = INSTALL, origin = ORIGIN): Promise<Client> {
   const client = await proven(token, origin)
   client.send({ type: 'hello', token, installId, protocol: PROTOCOL })
-  expect(await client.next()).toEqual({ type: 'ready', protocol: PROTOCOL, modules: { fremplay: true, fremdev: true, shotView: true } })
+  expect(await client.next()).toEqual({ type: 'ready', protocol: PROTOCOL, modules: { fremplay: true, fremdev: true, shotView: true, fremmusic: true } })
   return client
 }
 
@@ -117,6 +119,7 @@ describe('companion socket', () => {
     await store.load()
     const sockets = new CompanionSockets()
     const pairedCount = () => store.list().filter((d) => d.kind === 'extension').length
+    musicStates = []
     dev = new CompanionDev({ send: (id, msg) => sockets.send(id, msg), changed: () => undefined, enabled: () => true, pairedCount })
     session = new CompanionSession({
       send: (id, msg) => sockets.send(id, msg),
@@ -124,6 +127,7 @@ describe('companion socket', () => {
       canShare: () => true,
       pairedCount,
       dev,
+      music: { connect: () => undefined, onState: (id, track) => { musicStates.push([id, track]) }, forget: () => undefined },
     })
     app = Fastify()
     await app.register(fastifyWebsocket, { options: { maxPayload: MAX_WS_PAYLOAD_BYTES } })
@@ -365,7 +369,7 @@ describe('companion socket', () => {
     const { token } = await paired()
     const client = await proven(token)
     client.send({ type: 'hello', token, installId: INSTALL, protocol: PROTOCOL, modules: ['fremplay'] })
-    expect(await client.next()).toEqual({ type: 'ready', protocol: PROTOCOL, modules: { fremplay: true, fremdev: true, shotView: true } })
+    expect(await client.next()).toEqual({ type: 'ready', protocol: PROTOCOL, modules: { fremplay: true, fremdev: true, shotView: true, fremmusic: true } })
   })
 
   it('a hello whose modules it cannot read still connects, just not for Fremdev', async () => {
@@ -373,7 +377,7 @@ describe('companion socket', () => {
     for (const modules of [Array.from({ length: 17 }, (_, i) => `m${i}`), ['x'.repeat(33)]]) {
       const client = await proven(token)
       client.send({ type: 'hello', token, installId: INSTALL, protocol: PROTOCOL, modules })
-      expect(await client.next()).toEqual({ type: 'ready', protocol: PROTOCOL, modules: { fremplay: true, fremdev: true, shotView: true } })
+      expect(await client.next()).toEqual({ type: 'ready', protocol: PROTOCOL, modules: { fremplay: true, fremdev: true, shotView: true, fremmusic: true } })
       expect(dev.snapshot().installs).toEqual([])
       client.ws.close()
       await client.closed
@@ -477,6 +481,24 @@ describe('companion socket', () => {
       client.send({ type: 'dev.tabs', tabs: 'all' })
       expect(await client.closed).toEqual({ code: 1008 })
     })
+  })
+
+  it('a music.state the schema refuses is dropped, the socket kept, and a good one is heard', async () => {
+    const { token } = await paired()
+    const client = await hello(token)
+    const track = {
+      tabId: 12, startedAt: 1_000, host: 'music.example.com', title: 'A song', artist: '', album: '',
+      artwork: null, playing: true, position: null, duration: null, rate: 1, readAt: 1_000, actions: ['pause'],
+    }
+    client.send({ type: 'music.state', track: { ...track, title: 'x'.repeat(257) } })
+    client.send({ type: 'music.state', track: { ...track, artwork: 'javascript:alert(1)' } })
+    client.send({ type: 'music.state', track: { ...track, actions: ['dance'] } })
+    client.send({ type: 'music.state', track, extra: 1 })
+    client.send({ type: 'music.state', track })
+    await expect.poll(() => musicStates).toHaveLength(1)
+    expect(musicStates[0][1]).toEqual(track)
+    client.send({ type: 'tab.started', sessionId: S1, meta: META })
+    expect(await client.next()).toEqual({ type: 'tab.accepted', sessionId: S1 })
   })
 
   it('an oversize message closes the socket before anything reads it', async () => {
@@ -624,7 +646,7 @@ describe('companion socket in the app', () => {
     ws.send(JSON.stringify({ type: 'challenge', deviceId: device.id, nonce: n }))
     expect(await next()).toEqual({ type: 'proof', mac: expectedMac(token, n) })
     ws.send(JSON.stringify({ type: 'hello', token, installId: INSTALL, protocol: PROTOCOL }))
-    expect(await next()).toEqual({ type: 'ready', protocol: PROTOCOL, modules: { fremplay: true, fremdev: false, shotView: true } })
+    expect(await next()).toEqual({ type: 'ready', protocol: PROTOCOL, modules: { fremplay: true, fremdev: false, shotView: true, fremmusic: true } })
     ws.close()
   }, 10_000)
 
