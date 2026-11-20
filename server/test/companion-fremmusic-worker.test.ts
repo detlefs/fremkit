@@ -409,6 +409,83 @@ describe('companion/fremmusic.js', () => {
     expect(f.store.session.fremmusicTabs['9']).toBeDefined()
   })
 
+  describe("Always show this site when Chrome's prompt closes the popup", () => {
+    const LIVE = 'https://eu.radio.example.org/live'
+    const LIVE_ORIGINS = ['http://eu.radio.example.org/*', 'https://eu.radio.example.org/*']
+    const added = (f: Awaited<ReturnType<typeof makeFremmusic>>) => f.api.permissions.onAdded.addListener.mock.calls[0][0] as (p: { origins?: string[] }) => Promise<void>
+
+    it('lists the host when the grant lands after the expect, owned when the origins were not granted before', async () => {
+      const f = await makeFremmusic({ hosts: [], granted: [], open: [{ id: 9, url: LIVE, windowId: 1 }] })
+      await f.music.expectGrant(9)
+      // The popup is gone; Chrome grants the origins.
+      f.grants.origins.push(...LIVE_ORIGINS)
+      await added(f)({ origins: LIVE_ORIGINS })
+      expect(f.store.local.fremmusic.hosts).toEqual([{ pattern: 'eu.radio.example.org', owned: true }])
+      expect(f.registered()[0].matches).toEqual(LIVE_ORIGINS)
+    })
+
+    it('lists it not owned when the origins were granted before the expect', async () => {
+      const f = await makeFremmusic({ hosts: [], granted: LIVE_ORIGINS, open: [{ id: 9, url: LIVE, windowId: 1 }] })
+      await f.music.expectGrant(9)
+      await added(f)({ origins: LIVE_ORIGINS })
+      expect(f.store.local.fremmusic.hosts).toEqual([{ pattern: 'eu.radio.example.org', owned: false }])
+    })
+
+    it('does nothing for a grant that lands after 60 s', async () => {
+      const f = await makeFremmusic({ hosts: [], granted: [], open: [{ id: 9, url: LIVE, windowId: 1 }] })
+      await f.music.expectGrant(9)
+      await f.advance(60_001)
+      f.grants.origins.push(...LIVE_ORIGINS)
+      await added(f)({ origins: LIVE_ORIGINS })
+      expect(f.store.local.fremmusic.hosts).toEqual([])
+    })
+
+    it('does nothing for a grant of other origins, or after the tab moved to another host', async () => {
+      const f = await makeFremmusic({ hosts: [], granted: [], open: [{ id: 9, url: LIVE, windowId: 1 }] })
+      await f.music.expectGrant(9)
+      f.grants.origins.push('https://other.example.com/*')
+      await added(f)({ origins: ['https://other.example.com/*'] })
+      expect(f.store.local.fremmusic.hosts).toEqual([])
+      f.tabs.set(9, { id: 9, url: 'https://other.example.com/', windowId: 1 })
+      f.grants.origins.push(...LIVE_ORIGINS)
+      await added(f)({ origins: LIVE_ORIGINS })
+      expect(f.store.local.fremmusic.hosts).toEqual([])
+    })
+
+    it("lists the host once when the popup's own fremmusicAlways follows, whichever comes first, with the worker's owned", async () => {
+      for (const popupFirst of [false, true]) {
+        const f = await makeFremmusic({ hosts: [], granted: [], open: [{ id: 9, url: LIVE, windowId: 1 }] })
+        await f.music.expectGrant(9)
+        f.grants.origins.push(...LIVE_ORIGINS)
+        // The popup says false (it raced Chrome); the worker looked before the grant.
+        if (popupFirst) {
+          expect(await f.music.alwaysShow(9, false)).toBe(true)
+          await added(f)({ origins: LIVE_ORIGINS })
+        } else {
+          await added(f)({ origins: LIVE_ORIGINS })
+          expect(await f.music.alwaysShow(9, false)).toBe(true)
+        }
+        expect(f.store.local.fremmusic.hosts, String(popupFirst)).toEqual([{ pattern: 'eu.radio.example.org', owned: true }])
+      }
+    })
+
+    it('expects nothing for an incognito tab or a host the parser refuses', async () => {
+      const f = await makeFremmusic({ hosts: [], granted: [], open: [{ id: 9, url: 'http://localhost:8080/', windowId: 1 }, { id: 8, url: LIVE, windowId: 1, incognito: true }] })
+      await f.music.expectGrant(9)
+      await f.music.expectGrant(8)
+      f.grants.origins.push(...LIVE_ORIGINS)
+      await added(f)({ origins: LIVE_ORIGINS })
+      expect(f.store.local.fremmusic.hosts).toEqual([])
+      expect(f.store.session.fremmusicExpect ?? null).toBeNull()
+    })
+
+    it('keeps the expect across a worker restart', async () => {
+      const f = await makeFremmusic({ hosts: [], granted: [], open: [{ id: 9, url: LIVE, windowId: 1 }] })
+      await f.music.expectGrant(9)
+      expect(f.store.session.fremmusicExpect).toMatchObject({ tabId: 9, pattern: 'eu.radio.example.org', owned: true })
+    })
+  })
+
   it('refuses to list a host the parser refuses, an incognito tab or an unknown one', async () => {
     const f = await makeFremmusic({ hosts: [], open: [{ id: 9, url: 'http://localhost:8080/', windowId: 1 }, { id: 8, url: RADIO, windowId: 1, incognito: true }] })
     expect(await f.music.alwaysShow(9, true)).toBe(false)
@@ -489,7 +566,7 @@ describe('worker.js wires Fremmusic', () => {
 
   it('wants the socket while Fremmusic is active, and takes the popup messages', () => {
     expect(worker.slice(worker.indexOf('const wanted = '), worker.indexOf('const quiet = '))).toContain('fremmusic.active()')
-    for (const type of ['fremmusicOn', 'fremmusicOff', 'fremmusicHosts', 'fremmusicSend', 'fremmusicAlways']) {
+    for (const type of ['fremmusicOn', 'fremmusicOff', 'fremmusicHosts', 'fremmusicSend', 'fremmusicAlways', 'expectMusicGrant']) {
       expect(worker.indexOf(`case '${type}':`), type).toBeGreaterThan(worker.indexOf('isOwnContext(sender, OWN)'))
     }
     expect(worker).toContain('fremplayTabId: () => session.share?.tabId ?? null')

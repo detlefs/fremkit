@@ -393,7 +393,9 @@ function renderFremmusic() {
   const outdated = session.fremmusicSupport === false
   const sw = $('fremmusicswitch')
   sw.setAttribute('aria-checked', String(on))
-  sw.disabled = musicBusy
+  // Greyed while this Fremkit cannot take it, but only while off: left on, it must still turn off
+  // from here (its scripts stay registered on the listed sites until then).
+  sw.disabled = musicBusy || (outdated && !on)
   $('fremmusicicon').classList.toggle('on', on && !outdated)
 
   const looked = on && !outdated && music !== null
@@ -403,7 +405,9 @@ function renderFremmusic() {
   $('fremmusictitle').textContent = media ? music.title || tab?.title || '' : ''
   $('fremmusicartist').textContent = media ? music.artist : ''
   $('fremmusicartist').hidden = !media || !music.artist
-  $('fremmusicstate').className = media && music.playing ? 'playing' : 'paused'
+  const playing = media && music.playing
+  $('fremmusicstate').className = playing ? 'playing' : 'paused'
+  $('fremmusicstate').setAttribute('aria-label', t(playing ? 'fremmusicPlaying' : 'fremmusicPaused'))
 
   const host = musicHost()
   $('fremmusicsend').hidden = !media || Boolean(followed)
@@ -506,7 +510,7 @@ $('fremmusicswitch').addEventListener('click', async () => {
   musicError = null
   render()
   // Off keeps the list and its grants, as Fremdev does; nothing is asked of Chrome either way.
-  const res = await ask(on ? 'fremmusicOff' : 'fremmusicOn')
+  const res = await (on ? ask('fremmusicOff') : ask('fremmusicOn'))
   if (!res?.ok) musicError = 'fremmusicFailed'
   // Turned on from here: the popup's activeTab grant still lets it look at the tab.
   else if (!on && music === null) await inspectMusic()
@@ -531,9 +535,14 @@ $('fremmusicalways').addEventListener('click', () => {
   const host = musicHost()
   if (musicBusy || !host || !Number.isInteger(tab?.id)) return
   musicError = null
+  // Chrome's prompt may close this popup before it can say `fremmusicAlways`: the worker is told
+  // first, reads `owned` itself, and lists the host when the grant lands (fremmusic.js `expectGrant`).
+  // Said again from here when the popup is still open: the worker lists it once, with its own `owned`.
+  ask('expectMusicGrant', { tabId: tab.id })
   // The tab's exact host, http and https, never a wildcard. Both calls go out in this task, `contains`
   // first: Chrome answers them in order, so `had` is the state before this request, and the request
-  // is still within the click. `owned` (not granted before) is what lets Remove give them back.
+  // is still within the click. `owned` (not granted before) is what lets Remove give them back; it
+  // only counts when the worker missed the announcement.
   const origins = host.permissions
   const had = chrome.permissions.contains({ origins })
   const asked = chrome.permissions.request({ origins })

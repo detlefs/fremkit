@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 // @ts-expect-error plain JS module outside server/, no declarations
 import { chooseShown, MUSIC_ACTIONS, normalizeTrack, startedAtAfter } from '../../companion/lib/music.js'
 // @ts-expect-error plain JS module outside server/, no declarations
-import { hostOfUrl, matchesHost, originsToRelease, parseMusicHost } from '../../companion/lib/musichosts.js'
+import { adoptOnDevRemoval, hostOfUrl, matchesHost, originsToRelease, parseMusicHost } from '../../companion/lib/musichosts.js'
 
 describe('musichosts', () => {
   it('parses a host like Fremdev does', () => {
@@ -43,6 +43,24 @@ describe('musichosts', () => {
     // spelled directly is the closest case and must still release nothing.
     expect(originsToRelease({ pattern: 'localhost', owned: true }, [], [])).toEqual([])
     expect(originsToRelease({ pattern: 'app.test', owned: true }, [], [])).toEqual([])
+  })
+
+  it('hands the origins to a music site that alone kept a removed Fremdev host from giving them back', () => {
+    const music = 'music.example.com'
+    const held = ['http://music.example.com/*', 'https://music.example.com/*']
+    // The same host in both lists, granted for Fremdev first: the music entry is not owned.
+    expect(adoptOnDevRemoval(music, [], held, [{ pattern: music, owned: false }])).toEqual([{ pattern: music, owned: true }])
+    // Removing that music entry later then gives them back.
+    expect(originsToRelease({ pattern: music, owned: true }, [], [])).toEqual(held)
+    // Already owned, or another site's: unchanged.
+    expect(adoptOnDevRemoval(music, [], held, [{ pattern: music, owned: true }])).toEqual([{ pattern: music, owned: true }])
+    const other = [{ pattern: 'radio.example.org', owned: false }]
+    expect(adoptOnDevRemoval(music, [], held, other)).toEqual(other)
+    // Kept anyway by another Fremdev pattern: nobody adopts.
+    const kept = [{ pattern: music, owned: false }]
+    expect(adoptOnDevRemoval(music, ['*.example.com'], held, kept)).toEqual(kept)
+    // A wildcard Fremdev pattern kept only by the music site: the music site adopts.
+    expect(adoptOnDevRemoval('*-dev.example.com', [], ['http://*.example.com/*', 'https://*.example.com/*', ...held], kept)).toEqual([{ pattern: music, owned: true }])
   })
 })
 

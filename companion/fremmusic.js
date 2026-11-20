@@ -17,7 +17,8 @@
 // State: `chrome.storage.local.fremmusic = { on?, hosts }` (absent `on` = on; the options page and
 // the popup edit the hosts), `chrome.storage.session.fremmusicTabs = { [tabId]: { manual, incognito,
 // startedAt, track, frameId, documentId } }` (a restarted worker keeps its tabs; `documentId` is
-// the top frame's document a manual send follows) and
+// the top frame's document a manual send follows), `chrome.storage.session.fremmusicExpect` (an
+// *Always show this site* announced before Chrome's prompt) and
 // `chrome.storage.session.fremmusicSupport` for the popup. Nothing is sent unless this socket's
 // `ready` said `modules.fremmusic`.
 
@@ -34,6 +35,8 @@ const HOOK_JS = 'fremmusic/hook.js'
 const POSITION_MS = 1_000
 /** Keeps the worker, and so the socket, alive while a followed tab has a track; also the cue to reconnect. */
 const PING_MS = 20_000
+/** How long an *Always show this site* the popup announced (`expectGrant`) may wait for Chrome's prompt. */
+const GRANT_MS = 60_000
 
 const validId = (id) => Number.isInteger(id) && id >= 0
 /** A document id as Chrome gives it (an opaque string), else undefined. */
@@ -105,6 +108,12 @@ export function createFremmusic({
   let lastWire = null
   let lastSentAt = 0
   let held = false
+  /**
+   * The *Always show this site* the popup announced before asking Chrome (`expectGrant`):
+   * `{ tabId, pattern, origins, owned, until }`, mirrored in `chrome.storage.session.fremmusicExpect`
+   * so a worker stopped while the prompt is open still finishes it. Chrome's prompt may close the popup.
+   */
+  let expected = null
   let tickTimer = null
   let wasActive = false
 
@@ -278,8 +287,10 @@ export function createFremmusic({
     })
 
   // A listed host's origin granted or taken back (the popup, the options page, Chrome's settings).
-  api.permissions.onAdded.addListener(async () => {
+  api.permissions.onAdded.addListener(async (added) => {
     await loaded
+    // The grant the popup announced: the host is listed here, the popup may be gone.
+    if (await grantExpected(added?.origins)) return
     if (!on) return
     await sync({ inject: true })
     refresh()
@@ -292,6 +303,61 @@ export function createFremmusic({
   })
 
   // --- boot ---------------------------------------------------------------------------------------
+
+  /** The announced grant back from the session copy, rebuilt from its pattern; anything else is dropped. */
+  function restoredExpect(e) {
+    if (!e || typeof e !== 'object' || !validId(e.tabId) || typeof e.owned !== 'boolean') return null
+    if (typeof e.until !== 'number' || !Number.isFinite(e.until)) return null
+    const parsed = parseMusicHost(e.pattern)
+    if (!parsed || parsed.pattern !== e.pattern) return null
+    return { tabId: e.tabId, pattern: parsed.pattern, origins: parsed.permissions, owned: e.owned, until: e.until }
+  }
+
+  /** The announced grant, taken at once (so a grant and the popup's own message cannot both use it). */
+  function takeExpected() {
+    const e = expected
+    expected = null
+    if (e) storage.session.set({ fremmusicExpect: null }).catch(() => undefined)
+    return e
+  }
+
+  /**
+   * A grant landed: when it is the one announced, in time, and both origins are held, the tab's host
+   * is listed with the `owned` the worker saw before the prompt. True when listed.
+   */
+  async function grantExpected(origins) {
+    if (!expected || !Array.isArray(origins) || !expected.origins.some((o) => origins.includes(o))) return false
+    const e = takeExpected()
+    if (now() > e.until) return false
+    const holds = await api.permissions.contains({ origins: e.origins }).catch(() => false)
+    return holds ? listHost(e.tabId, e.owned, e.pattern) : false
+  }
+
+  /**
+   * Lists the tab's exact host (once), `owned` when Fremmusic itself asked for its origins, and keeps
+   * the tab. False when the tab or its host cannot be listed (incognito, localhost, a public suffix…),
+   * or when it is no longer on `pattern` (given for an announced grant: the tab may have moved).
+   */
+  async function listHost(tabId, owned, pattern = null) {
+    if (!validId(tabId)) return false
+    const tab = await api.tabs.get(tabId).catch(() => null)
+    if (!tab || tab.incognito) return false
+    const host = parseMusicHost(hostOfUrl(tab.url) ?? '')?.pattern
+    if (!host || (pattern !== null && host !== pattern)) return false
+    const saved = await readSaved()
+    const list = cleanHosts(saved.hosts)
+    // A host already listed keeps its entry: the first grant decided `owned`, and a later one
+    // (whose origins were then already granted) says false anyway.
+    if (!list.some((h) => h.pattern === host)) list.push({ pattern: host, owned: owned === true })
+    hosts = list
+    await storage.local.set({ fremmusic: { ...saved, hosts: list } })
+    if (on) await sync({ inject: true })
+    const entry = tabs[String(tabId)]
+    if (entry && listed(tab.url)) entry.manual = false
+    save()
+    refresh()
+    return true
+  }
 
   /** Only well-formed rows come back, their tracks bounded again: the session copy is not trusted to be ours. */
   function restoredTabs(saved) {
@@ -313,7 +379,8 @@ export function createFremmusic({
 
   const loaded = (async () => {
     const saved = await readSaved()
-    const session = await storage.session.get(['fremmusicTabs', 'fremmusicSupport'])
+    const session = await storage.session.get(['fremmusicTabs', 'fremmusicSupport', 'fremmusicExpect'])
+    expected = restoredExpect(session.fremmusicExpect)
     on = saved.on !== false
     hosts = cleanHosts(saved.hosts)
     if (known === null && typeof session.fremmusicSupport === 'boolean') known = session.fremmusicSupport
@@ -416,24 +483,32 @@ export function createFremmusic({
      */
     async alwaysShow(tabId, owned) {
       await loaded
-      if (!validId(tabId)) return false
+      // Announced first (`expectGrant`): the worker's `owned`, read before the prompt, wins over the
+      // popup's, and the announcement is used up so its grant does not list the host a second time.
+      const e = expected?.tabId === tabId && now() <= expected.until ? takeExpected() : null
+      return listHost(tabId, e ? e.owned : owned, e ? e.pattern : null)
+    },
+
+    /**
+     * The popup is about to ask Chrome for the tab's exact host. Chrome's prompt may close the popup
+     * before it can say `fremmusicAlways`, so a grant of those origins within GRANT_MS lists the host
+     * here. `owned` is read now, before the prompt: whether the origins were already granted.
+     */
+    async expectGrant(tabId) {
+      await loaded
+      if (!validId(tabId)) return
       const tab = await api.tabs.get(tabId).catch(() => null)
-      if (!tab || tab.incognito) return false
-      const pattern = parseMusicHost(hostOfUrl(tab.url) ?? '')?.pattern
-      if (!pattern) return false
-      const saved = await readSaved()
-      const list = cleanHosts(saved.hosts)
-      // A host already listed keeps its entry: the first grant decided `owned`, and a later one
-      // (whose origins were then already granted) says false anyway.
-      if (!list.some((h) => h.pattern === pattern)) list.push({ pattern, owned: owned === true })
-      hosts = list
-      await storage.local.set({ fremmusic: { ...saved, hosts: list } })
-      if (on) await sync({ inject: true })
-      const entry = tabs[String(tabId)]
-      if (entry && listed(tab.url)) entry.manual = false
-      save()
-      refresh()
-      return true
+      if (!tab || tab.incognito) return
+      const parsed = parseMusicHost(hostOfUrl(tab.url) ?? '')
+      if (!parsed) return
+      let had
+      try {
+        had = await api.permissions.contains({ origins: parsed.permissions })
+      } catch {
+        return
+      }
+      expected = { tabId, pattern: parsed.pattern, origins: parsed.permissions, owned: !had, until: now() + GRANT_MS }
+      await storage.session.set({ fremmusicExpect: expected }).catch(() => undefined)
     },
 
     /** The server's `ready`: whether it speaks Fremmusic; the state goes out again (it forgot it on close). */

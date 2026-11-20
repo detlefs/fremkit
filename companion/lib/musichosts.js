@@ -53,3 +53,20 @@ export function originsToRelease(entry, rest, fremdevPatterns) {
   const others = [...(rest ?? []).map((e) => e.pattern), ...(fremdevPatterns ?? [])]
   return releasableOrigins(entry.pattern, others, []) ?? []
 }
+
+/**
+ * The music hosts after the Fremdev pattern `devPattern` left the dev list (`devRest` the patterns
+ * still there, `held` every origin the extension holds). When the music sites alone kept its origins
+ * from going back, each unowned entry that covers them becomes owned, so removing it later gives
+ * them back instead of leaving a grant nobody owns.
+ */
+export function adoptOnDevRemoval(devPattern, devRest, held, hosts) {
+  const list = hosts ?? []
+  const musicOrigins = new Set(list.flatMap((h) => parsePattern(h.pattern)?.permissions ?? []))
+  const rest = devRest ?? []
+  const all = held ?? []
+  if (releasableOrigins(devPattern, [...rest, ...list.map((h) => h.pattern)], all)) return list
+  if (!releasableOrigins(devPattern, rest, all.filter((o) => !musicOrigins.has(o)))) return list
+  // Null against that one pattern alone: it overlaps the Fremdev pattern's origins.
+  return list.map((h) => (!h.owned && releasableOrigins(devPattern, [h.pattern], []) === null ? { ...h, owned: true } : h))
+}

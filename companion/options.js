@@ -5,7 +5,7 @@
 
 import { localize, t } from './i18n.js'
 import { parsePattern, releasableOrigins } from './lib/devhosts.js'
-import { originsToRelease, parseMusicHost } from './lib/musichosts.js'
+import { adoptOnDevRemoval, originsToRelease, parseMusicHost } from './lib/musichosts.js'
 
 localize()
 
@@ -188,8 +188,12 @@ async function removeHost(pattern) {
     // covers another grant (a Fremplay player's), or it is one the extension keeps
     // (lib/devhosts.js `releasableOrigins`).
     const { origins: held = [] } = await chrome.permissions.getAll()
-    const music = (await readFremmusic()).hosts.map((h) => h.pattern)
-    const release = releasableOrigins(pattern, [...rest, ...music], held)
+    const { saved: musicSaved, hosts: music } = await readFremmusic()
+    const release = releasableOrigins(pattern, [...rest, ...music.map((h) => h.pattern)], held)
+    // Kept only for a music site that did not ask for them: it owns them now, so removing it later
+    // gives them back (lib/musichosts.js `adoptOnDevRemoval`).
+    const adopted = release ? music : adoptOnDevRemoval(pattern, rest, held, music)
+    if (adopted.some((h, i) => h.owned !== music[i].owned)) await chrome.storage.local.set({ fremmusic: { ...musicSaved, hosts: adopted } })
     // A failed removal is left alone on purpose: the pattern is already gone, so Fremdev no longer
     // watches that host, and the leftover grant shows in Chrome's site settings for the user to drop.
     if (release) await chrome.permissions.remove({ origins: release }).catch(() => false)

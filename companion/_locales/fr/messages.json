@@ -438,5 +438,11 @@
   },
   "optMusicHostInvalid": {
     "message": "Un hôte (music.example.com) ou un motif avec une * dans le premier mot (*.radio.example.org)."
+  },
+  "fremmusicPlaying": {
+    "message": "Lecture en cours"
+  },
+  "fremmusicPaused": {
+    "message": "En pause"
   }
 }

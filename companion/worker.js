@@ -1063,6 +1063,9 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       return reply(fremmusic.sendTab(msg.tabId))
     case 'fremmusicAlways':
       return reply(fremmusic.alwaysShow(msg.tabId, msg.owned === true).then((ok) => ({ ok })))
+    // The popup is about to ask Chrome for the tab's host; the prompt may close it before `fremmusicAlways`.
+    case 'expectMusicGrant':
+      return reply(fremmusic.expectGrant(msg.tabId).then(() => ({ ok: true })))
     // The popup's Copy report: the text comes back, the popup writes the clipboard within its click.
     case 'fremdevReport':
       return reply(fremdev.report(msg.tabId, msg.stack === true).then((text) => (text === null ? { ok: false } : { ok: true, text })))

@@ -438,5 +438,11 @@
   },
   "optMusicHostInvalid": {
     "message": "A host (music.example.com) or a pattern with one * in its first label (*.radio.example.org)."
+  },
+  "fremmusicPlaying": {
+    "message": "Playing"
+  },
+  "fremmusicPaused": {
+    "message": "Paused"
   }
 }

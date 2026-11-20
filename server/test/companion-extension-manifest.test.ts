@@ -100,6 +100,12 @@ describe('the companion extension', () => {
     for (const text of [...pages, ...scripts].map(read)) {
       for (const m of text.matchAll(/(?:__MSG_|\bt\(')((?:fremmusic|optMusic)\w*?)(?:__|')/g)) used.add(m[1])
     }
+    // Keys handed over through a variable (`note`, `musicError`): every such string literal in the two
+    // pages' scripts, except a worker message type (the first argument of `ask`) and an element id
+    // (the argument of `$`).
+    for (const file of ['popup.js', 'options.js']) {
+      for (const m of read(file).matchAll(/(?<!ask\(|\$\()'((?:fremmusic|optMusic)\w+)'/g)) used.add(m[1])
+    }
     expect(used.size).toBeGreaterThan(0)
     for (const key of used) {
       expect(fr[key], key).toBeDefined()
