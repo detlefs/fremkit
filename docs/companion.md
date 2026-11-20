@@ -283,7 +283,7 @@ Nothing is sent while Fremmusic is off.
 ### The cover
 
 A widget may show `data:` images, and no image from another host.
-So the Fremkit server fetches an `https:` cover itself, once per cover:
+So the Fremkit server fetches an `https:` cover itself, once while it stays among the last 16 covers:
 
 - through `publicFetch`, which never connects to a private address;
 - `https` only, at every hop, with at most 3 redirects;
@@ -296,7 +296,7 @@ It publishes the cover as a `data:` URL on a channel of its own, `companion:musi
 A cover that fails shows the placeholder.
 
 This fetch is the one network request Fremmusic makes.
-It goes to the host that already served that image to your browser.
+It goes to the address the page gave for the cover (https only, never a private address; up to 3 redirects).
 A `data:` cover is passed on as it is, with no fetch.
 
 ### Server side

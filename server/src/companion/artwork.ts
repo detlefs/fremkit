@@ -2,10 +2,10 @@
  * Fremmusic's cover: the one network request the module makes.
  *
  * A widget's CSP allows `data:` images and no other host, so the server fetches the `https:`
- * artwork a music page declared, once per URL, and hands it on as a `data:` URL. The request goes
- * to the host that already served the image to the browser, through `publicFetch` (a name that
- * resolves to a private address is never connected to), with every hop's host also judged by
- * `resolvesToPrivate` for the address literals `publicFetch` never looks up. Raster types only,
+ * artwork a music page declared, once while it stays among the last `ARTWORK_LRU` URLs, and hands
+ * it on as a `data:` URL. The request goes to the address the page gave, through `publicFetch`
+ * (a name that resolves to a private address is never connected to), with every hop's host also
+ * judged by `resolvesToPrivate` for the address literals `publicFetch` never looks up. Raster types only,
  * capped in size and time; a failure is kept as null for as long as the URL stays in the cache, so
  * a broken cover is asked once, not at every state the page sends.
  */

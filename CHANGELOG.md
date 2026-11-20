@@ -32,7 +32,7 @@ tagged `vX.Y.Z`.
   - In the bar it shows the cover, the title and the play or pause button (only its state on a thin bar).
   - When several tabs play, the Edge shows the one that started last, whichever linked browser it is in.
   - No sound leaves the browser, and only the shown track's details reach Fremkit.
-  - Fremkit downloads the cover once, from the site that already served it to the browser.
+  - Fremkit downloads the cover from the address the page gave for it (https only, never a private address; up to 3 redirects), once while it stays among the last 16 covers.
   - It needs Fremkit Companion 0.3.0.
   - On a paired iPad or Android tablet it says it only shows on the Mac's Edge.
 - **Fremkit Companion 0.3.0: Fremmusic in the extension.**

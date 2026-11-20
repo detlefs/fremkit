@@ -39,7 +39,9 @@
     <ul>
       <li>Your dashboard, settings and the connections you configure are stored on your Mac. Passwords and tokens are kept in the macOS keychain.</li>
       <li>The app contacts only what you set up: the services your widgets use (a calendar, a printer, a weather forecast, your Claude account’s usage, …), the widget registry when you browse it, site icons for the links you add, and the update feed when it checks for a new version.</li>
-      <li>For Fremmusic, the app downloads a track’s cover once, from the site that already served that image to your browser, with no cookie and no referrer, and keeps the last few in memory only. It is the only network request Fremmusic makes.</li>
+      <li>For Fremmusic, the app downloads the cover of the track shown on the Edge from the address the page gave for it (https only, never a private address; up to 3 redirects), with no cookie and no referrer.
+        It downloads each cover once while it stays among the last 16 covers, and keeps them in memory only.
+        It is the only network request Fremmusic makes.</li>
       <li>With Fremdev turned on, the app lists the programs listening on your Mac’s ports, with their folder and command line (secrets in it hidden). A server you restart from the dashboard keeps its output in the app’s data folder on your Mac. None of this leaves your Mac.</li>
       <li>The local server listens on 127.0.0.1 only. A paired iPad reaches it over your local network, encrypted, and only after you approve it.</li>
     </ul>
@@ -76,7 +78,9 @@
     <ul>
       <li>Votre tableau de bord, vos réglages et les connexions que vous configurez sont stockés sur votre Mac. Mots de passe et jetons sont rangés dans le trousseau macOS.</li>
       <li>L’app ne contacte que ce que vous configurez : les services de vos widgets (un calendrier, une imprimante, la météo, l’usage de votre compte Claude, …), le catalogue de widgets quand vous le parcourez, les icônes des sites que vous ajoutez, et le flux de mises à jour quand elle en cherche une.</li>
-      <li>Pour Fremmusic, l’app télécharge une fois la pochette d’un morceau, depuis le site qui a déjà servi cette image à votre navigateur, sans cookie ni référent, et ne garde les dernières qu’en mémoire. C’est la seule requête réseau que fait Fremmusic.</li>
+      <li>Pour Fremmusic, l’app télécharge la pochette du morceau affiché sur l’Edge depuis l’adresse que la page a donnée pour elle (https seulement, jamais une adresse privée ; 3 redirections au plus), sans cookie ni référent.
+        Elle télécharge chaque pochette une fois tant qu’elle reste parmi les 16 dernières, et ne les garde qu’en mémoire.
+        C’est la seule requête réseau que fait Fremmusic.</li>
       <li>Avec Fremdev activé, l’app liste les programmes qui écoutent sur les ports de votre Mac, avec leur dossier et leur ligne de commande (les secrets y sont masqués). Un serveur que vous relancez depuis le tableau de bord garde sa sortie dans le dossier de données de l’app, sur votre Mac. Rien de tout cela ne quitte votre Mac.</li>
       <li>Le serveur local n’écoute qu’en 127.0.0.1. Un iPad appairé y accède par votre réseau local, chiffré, et seulement après votre accord.</li>
     </ul>
