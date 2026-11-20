@@ -326,11 +326,18 @@ export function createFremmusic({
    * is listed with the `owned` the worker saw before the prompt. True when listed.
    */
   async function grantExpected(origins) {
-    if (!expected || !Array.isArray(origins) || !expected.origins.some((o) => origins.includes(o))) return false
-    const e = takeExpected()
-    if (now() > e.until) return false
+    const e = expected
+    if (!e || !Array.isArray(origins) || !e.origins.some((o) => origins.includes(o))) return false
+    if (now() > e.until) {
+      takeExpected()
+      return false
+    }
+    // One of the two origins only (the other may come in a later event): the announcement waits.
     const holds = await api.permissions.contains({ origins: e.origins }).catch(() => false)
-    return holds ? listHost(e.tabId, e.owned, e.pattern) : false
+    // Taken only if still the same one: the popup's own message may have used it meanwhile.
+    if (!holds || expected !== e) return false
+    takeExpected()
+    return listHost(e.tabId, e.owned, e.pattern)
   }
 
   /**
@@ -487,6 +494,12 @@ export function createFremmusic({
       // popup's, and the announcement is used up so its grant does not list the host a second time.
       const e = expected?.tabId === tabId && now() <= expected.until ? takeExpected() : null
       return listHost(tabId, e ? e.owned : owned, e ? e.pattern : null)
+    },
+
+    /** The popup heard Chrome's prompt refused: the announcement for that tab is dropped. */
+    async cancelGrant(tabId) {
+      await loaded
+      if (expected?.tabId === tabId) takeExpected()
     },
 
     /**

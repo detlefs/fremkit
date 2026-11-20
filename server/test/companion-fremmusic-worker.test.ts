@@ -479,10 +479,43 @@ describe('companion/fremmusic.js', () => {
       expect(f.store.session.fremmusicExpect ?? null).toBeNull()
     })
 
-    it('keeps the expect across a worker restart', async () => {
+    it('keeps the expect across a worker restart, and the restarted worker lists the host on the grant', async () => {
       const f = await makeFremmusic({ hosts: [], granted: [], open: [{ id: 9, url: LIVE, windowId: 1 }] })
       await f.music.expectGrant(9)
       expect(f.store.session.fremmusicExpect).toMatchObject({ tabId: 9, pattern: 'eu.radio.example.org', owned: true })
+      // A new worker on the same storage, 20 s later: only the session copy carries the announcement.
+      const again = createFremmusic({ send: () => true, wantSocket: vi.fn(), api: f.api, now: () => 120_000, every: () => 1, stopEvery: () => undefined, fremplayTabId: () => null })
+      await again.onServer({ type: 'none' })
+      const listener = f.api.permissions.onAdded.addListener.mock.calls[1][0] as (p: { origins?: string[] }) => Promise<void>
+      f.grants.origins.push(...LIVE_ORIGINS)
+      await listener({ origins: LIVE_ORIGINS })
+      expect(f.store.local.fremmusic.hosts).toEqual([{ pattern: 'eu.radio.example.org', owned: true }])
+      expect(f.store.session.fremmusicExpect).toBeNull()
+    })
+
+    it('waits for both origins: a grant of one alone keeps the expect, the second lists the host', async () => {
+      const f = await makeFremmusic({ hosts: [], granted: [], open: [{ id: 9, url: LIVE, windowId: 1 }] })
+      await f.music.expectGrant(9)
+      f.grants.origins.push(LIVE_ORIGINS[1])
+      await added(f)({ origins: [LIVE_ORIGINS[1]] })
+      expect(f.store.local.fremmusic.hosts).toEqual([])
+      f.grants.origins.push(LIVE_ORIGINS[0])
+      await added(f)({ origins: [LIVE_ORIGINS[0]] })
+      expect(f.store.local.fremmusic.hosts).toEqual([{ pattern: 'eu.radio.example.org', owned: true }])
+    })
+
+    it('drops the expect when the popup says the prompt was refused', async () => {
+      const f = await makeFremmusic({ hosts: [], granted: [], open: [{ id: 9, url: LIVE, windowId: 1 }] })
+      await f.music.expectGrant(9)
+      // Another tab's cancel leaves it.
+      await f.music.cancelGrant(8)
+      expect(f.store.session.fremmusicExpect).toMatchObject({ tabId: 9 })
+      await f.music.cancelGrant(9)
+      expect(f.store.session.fremmusicExpect).toBeNull()
+      // The user grants the host later from Chrome's settings: not listed by this announcement.
+      f.grants.origins.push(...LIVE_ORIGINS)
+      await added(f)({ origins: LIVE_ORIGINS })
+      expect(f.store.local.fremmusic.hosts).toEqual([])
     })
   })
 
@@ -566,7 +599,7 @@ describe('worker.js wires Fremmusic', () => {
 
   it('wants the socket while Fremmusic is active, and takes the popup messages', () => {
     expect(worker.slice(worker.indexOf('const wanted = '), worker.indexOf('const quiet = '))).toContain('fremmusic.active()')
-    for (const type of ['fremmusicOn', 'fremmusicOff', 'fremmusicHosts', 'fremmusicSend', 'fremmusicAlways', 'expectMusicGrant']) {
+    for (const type of ['fremmusicOn', 'fremmusicOff', 'fremmusicHosts', 'fremmusicSend', 'fremmusicAlways', 'expectMusicGrant', 'cancelMusicGrant']) {
       expect(worker.indexOf(`case '${type}':`), type).toBeGreaterThan(worker.indexOf('isOwnContext(sender, OWN)'))
     }
     expect(worker).toContain('fremplayTabId: () => session.share?.tabId ?? null')

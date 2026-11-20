@@ -551,11 +551,15 @@ $('fremmusicalways').addEventListener('click', () => {
   Promise.all([had, asked])
     .then(
       async ([held, granted]) => {
-        if (!granted) musicError = 'fremmusicNeedsAccess'
-        else if (!(await ask('fremmusicAlways', { tabId: tab.id, owned: !held }))?.ok) musicError = 'fremmusicFailed'
+        if (!granted) {
+          musicError = 'fremmusicNeedsAccess'
+          // Refused: the worker forgets the announcement, so no later grant lists this host.
+          ask('cancelMusicGrant', { tabId: tab.id })
+        } else if (!(await ask('fremmusicAlways', { tabId: tab.id, owned: !held }))?.ok) musicError = 'fremmusicFailed'
       },
       () => {
         musicError = 'fremmusicNeedsAccess'
+        ask('cancelMusicGrant', { tabId: tab.id })
       },
     )
     .finally(() => {
