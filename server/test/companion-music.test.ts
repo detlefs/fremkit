@@ -4,6 +4,7 @@ import { createArtworkCache, type ArtworkCache } from '../src/companion/artwork.
 import { COMPANION_MUSIC_CHANNEL, COMPANION_MUSIC_COVER_CHANNEL, CompanionMusic, coverKeyOf, createMusicCoverProvider, createMusicProvider, MUSIC_PUBLISH_MS } from '../src/companion/music.js'
 import type { MusicTrack, ServerMessage } from '../src/companion/protocol.js'
 import { tr } from '../src/i18n.js'
+import type { PublicFetch } from '../src/net/pinned.js'
 import type { CommandContext } from '../src/providers/types.js'
 
 const A = '11111111-1111-4111-8111-111111111111'
@@ -278,7 +279,7 @@ describe('CompanionMusic and the cover cache', () => {
     const open: Array<() => void> = []
     let running = 0
     let most = 0
-    const fetch = vi.fn(async () => {
+    const fetch = vi.fn<PublicFetch>(async () => {
       running++
       most = Math.max(most, running)
       await new Promise<void>((resolve) => open.push(resolve))
