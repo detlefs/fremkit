@@ -234,7 +234,7 @@ describe('createCompanion', () => {
   it('registers companion:dev and refreshes it when an install reports, and when an extension is paired', async () => {
     const { companion, registry } = await build()
     const channels = registry.register.mock.calls.map(([p]) => (p as { channel: string }).channel)
-    expect(channels).toEqual(['companion', 'companion:dev'])
+    expect(channels).toEqual(['companion', 'companion:dev', 'companion:music'])
     registry.refresh.mockClear()
     companion.session.connect('ext', 'Chrome')
     companion.session.onMessage('ext', { type: 'hello', token: 'a'.repeat(43), installId: INSTALL, protocol: 2, modules: ['fremdev'] })
@@ -243,6 +243,26 @@ describe('createCompanion', () => {
     registry.refresh.mockClear()
     await store.createExtension({ name: 'Brave', origin: ORIGIN, installId: INSTALL })
     expect(registry.refresh).toHaveBeenCalledWith('companion:dev')
+  })
+
+  it('shows a connected install\'s music tab on companion:music, and drops it when the socket closes', async () => {
+    const { companion, registry } = await build()
+    const music = registry.register.mock.calls.map(([p]) => p as { channel: string; poll(): Promise<unknown> }).find((p) => p.channel === 'companion:music')!
+    companion.session.connect('ext', 'Chrome')
+    companion.session.onMessage('ext', { type: 'hello', token: 'a'.repeat(43), installId: INSTALL, protocol: 2, modules: ['fremmusic'] })
+    registry.refresh.mockClear()
+    companion.session.onMessage('ext', {
+      type: 'music.state',
+      track: {
+        tabId: 3, startedAt: 1_000, host: 'music.example.com', title: 'Song', artist: 'Artist', album: 'Album',
+        artwork: null, playing: true, position: 1, duration: 100, rate: 1, readAt: 1_000, actions: ['play', 'pause'],
+      },
+    })
+    // The hello published already: this one lands on the limiter's trailing edge.
+    await vi.waitFor(() => expect(registry.refresh).toHaveBeenCalledWith('companion:music'))
+    expect(await music.poll()).toMatchObject({ linked: true, track: { deviceId: 'ext', tabId: 3, title: 'Song' } })
+    companion.session.disconnect('ext')
+    expect(await music.poll()).toEqual({ linked: true, track: null })
   })
 
   it('refreshes the channel on every state change', async () => {

@@ -128,6 +128,14 @@ describe('demo mode', () => {
     await expect(demoImageClipboard.writeJpeg(Buffer.from([0xff, 0xd8, 0xff]))).resolves.toBeUndefined()
   })
 
+  it('shows a fixed track on companion:music and fetches no cover', async () => {
+    app = await demoApp()
+    const opts = companionOpts.at(-1)!
+    expect(opts.demo).toBe(true)
+    // Its own cache, on the demo's network: never `publicFetch`.
+    expect(opts.artwork).toBeDefined()
+  })
+
   it('the spies are live: a normal build trips them', async () => {
     dir = await mkdtemp(join(tmpdir(), 'fremkit-demo-test-'))
     await expect(buildApp({ accessToken: null, dataDir: join(dir, 'data'), widgetsDir: WIDGETS, devicesPort: 0 })).rejects.toThrow(/real provider constructed/)

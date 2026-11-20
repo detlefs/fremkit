@@ -1,0 +1,279 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_CONFIG, type Config } from '../src/config/schema.js'
+import { createArtworkCache, type ArtworkCache } from '../src/companion/artwork.js'
+import { COMPANION_MUSIC_CHANNEL, CompanionMusic, createMusicProvider, MUSIC_PUBLISH_MS } from '../src/companion/music.js'
+import type { MusicTrack, ServerMessage } from '../src/companion/protocol.js'
+import { tr } from '../src/i18n.js'
+import type { CommandContext } from '../src/providers/types.js'
+
+const A = '11111111-1111-4111-8111-111111111111'
+const B = '22222222-2222-4222-8222-222222222222'
+const LOCAL: CommandContext = { loopback: true, paired: false }
+const PAIRED: CommandContext = { loopback: false, paired: true, deviceId: 'ipad-1' }
+const INSTANCE = 'tile-1'
+
+function track(over: Partial<MusicTrack> = {}): MusicTrack {
+  return {
+    tabId: 7,
+    startedAt: 1_000,
+    host: 'music.example.com',
+    title: 'Song',
+    artist: 'Artist',
+    album: 'Album',
+    artwork: null,
+    playing: true,
+    position: 10,
+    duration: 200,
+    rate: 1,
+    readAt: 1_000,
+    actions: ['play', 'pause', 'previous', 'next', 'seek'],
+    ...over,
+  }
+}
+
+/** A cache that never fetches: `get` answers from `ready`, `want` records its callers. */
+function stubArtwork(): ArtworkCache & { ready: Map<string, string>; waiting: Map<string, () => void> } {
+  const ready = new Map<string, string>()
+  const waiting = new Map<string, () => void>()
+  return {
+    ready,
+    waiting,
+    get: (url) => (url.startsWith('data:') ? url : ready.get(url) ?? null),
+    want: (url, onReady) => { if (!url.startsWith('data:')) waiting.set(url, onReady) },
+  }
+}
+
+function setup(artwork: ArtworkCache = stubArtwork()) {
+  const send = vi.fn<(deviceId: string, msg: ServerMessage) => void>()
+  const changed = vi.fn<() => void>()
+  const music = new CompanionMusic({ send, changed, artwork })
+  return { send, changed, music }
+}
+
+beforeEach(() => { vi.useFakeTimers() })
+afterEach(() => { vi.useRealTimers() })
+
+describe('CompanionMusic', () => {
+  it('is not linked and shows nothing until an install connects', () => {
+    const { music } = setup()
+    expect(music.snapshot()).toEqual({ linked: false, track: null })
+    music.connect(A)
+    expect(music.snapshot()).toEqual({ linked: true, track: null })
+  })
+
+  it('shows the most recently started track across installs', () => {
+    const { music } = setup()
+    music.connect(A)
+    music.connect(B)
+    music.onState(A, track({ tabId: 1, startedAt: 5_000, title: 'Later' }))
+    music.onState(B, track({ tabId: 2, startedAt: 2_000, title: 'Earlier' }))
+    expect(music.snapshot().track).toMatchObject({ deviceId: A, tabId: 1, title: 'Later' })
+    music.onState(B, track({ tabId: 2, startedAt: 9_000, title: 'Newest' }))
+    expect(music.snapshot().track).toMatchObject({ deviceId: B, tabId: 2, title: 'Newest' })
+  })
+
+  it('breaks a tie on startedAt by device id', () => {
+    const { music } = setup()
+    music.connect(B)
+    music.connect(A)
+    music.onState(B, track({ tabId: 2 }))
+    music.onState(A, track({ tabId: 1 }))
+    expect(music.snapshot().track).toMatchObject({ deviceId: A })
+  })
+
+  it('hands over to the other install when the shown one goes, then to nothing', () => {
+    const { music } = setup()
+    music.connect(A)
+    music.connect(B)
+    music.onState(A, track({ tabId: 1, startedAt: 5_000 }))
+    music.onState(B, track({ tabId: 2, startedAt: 2_000 }))
+    music.forget(A)
+    expect(music.snapshot().track).toMatchObject({ deviceId: B, tabId: 2 })
+    music.forget(B)
+    expect(music.snapshot()).toEqual({ linked: true, track: null })
+    // Idempotent, including an id that never connected.
+    music.forget(B)
+    music.forget('33333333-3333-4333-8333-333333333333')
+  })
+
+  it('ignores a state from an install that is not connected', () => {
+    const { music } = setup()
+    music.onState(A, track())
+    expect(music.snapshot().track).toBeNull()
+  })
+
+  it('a null state removes that install’s track', () => {
+    const { music } = setup()
+    music.connect(A)
+    music.onState(A, track())
+    music.onState(A, null)
+    expect(music.snapshot().track).toBeNull()
+  })
+
+  it('refuses a command for a tab that is not the shown one, and sends nothing', () => {
+    const { music, send } = setup()
+    music.connect(A)
+    music.connect(B)
+    music.onState(A, track({ tabId: 1, startedAt: 5_000 }))
+    music.onState(B, track({ tabId: 2, startedAt: 2_000 }))
+    // A stale tab on the shown install, and a real tab on an install that is not shown.
+    expect(music.command(A, 99, 'next')).toBe(false)
+    expect(music.command(B, 2, 'next')).toBe(false)
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('refuses every command once nothing is shown', () => {
+    const { music, send } = setup()
+    music.connect(A)
+    music.onState(A, track({ tabId: 1 }))
+    music.forget(A)
+    expect(music.command(A, 1, 'play')).toBe(false)
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('sends a command for the shown tab to the install that owns it', () => {
+    const { music, send } = setup()
+    music.connect(A)
+    music.connect(B)
+    music.onState(A, track({ tabId: 1, startedAt: 2_000 }))
+    music.onState(B, track({ tabId: 2, startedAt: 5_000 }))
+    expect(music.command(B, 2, 'next')).toBe(true)
+    expect(send).toHaveBeenCalledWith(B, { type: 'music.command', tabId: 2, action: 'next' })
+  })
+
+  it('carries the position of a seek, and only of a seek', () => {
+    const { music, send } = setup()
+    music.connect(A)
+    music.onState(A, track({ tabId: 1 }))
+    expect(music.command(A, 1, 'seek', 42.5)).toBe(true)
+    expect(send).toHaveBeenLastCalledWith(A, { type: 'music.command', tabId: 1, action: 'seek', position: 42.5 })
+    expect(music.command(A, 1, 'focus', 3)).toBe(true)
+    expect(send).toHaveBeenLastCalledWith(A, { type: 'music.command', tabId: 1, action: 'focus' })
+  })
+
+  it('publishes ten states within MUSIC_PUBLISH_MS at most twice', () => {
+    const { music, changed } = setup()
+    music.connect(A)
+    vi.advanceTimersByTime(MUSIC_PUBLISH_MS)
+    changed.mockClear()
+    for (let i = 0; i < 10; i++) {
+      music.onState(A, track({ position: i }))
+      vi.advanceTimersByTime(20)
+    }
+    vi.advanceTimersByTime(MUSIC_PUBLISH_MS)
+    expect(changed.mock.calls.length).toBeGreaterThanOrEqual(1)
+    expect(changed.mock.calls.length).toBeLessThanOrEqual(2)
+    // The trailing publish reads the last state.
+    expect(music.snapshot().track?.position).toBe(9)
+  })
+
+  it('publishes the state with no artwork at once, then again with the cover', () => {
+    const art = stubArtwork()
+    const { music, changed } = setup(art)
+    music.connect(A)
+    vi.advanceTimersByTime(MUSIC_PUBLISH_MS)
+    changed.mockClear()
+    const url = 'https://img.example.com/cover.jpg'
+    music.onState(A, track({ artwork: url }))
+    expect(changed).toHaveBeenCalledTimes(1)
+    expect(music.snapshot().track?.artwork).toBeNull()
+    art.ready.set(url, 'data:image/jpeg;base64,AAAA')
+    art.waiting.get(url)!()
+    vi.advanceTimersByTime(MUSIC_PUBLISH_MS)
+    expect(changed).toHaveBeenCalledTimes(2)
+    expect(music.snapshot().track?.artwork).toBe('data:image/jpeg;base64,AAAA')
+  })
+
+  it('passes a page’s data: artwork through as is', () => {
+    const { music } = setup()
+    music.connect(A)
+    music.onState(A, track({ artwork: 'data:image/png;base64,iVBORw0KGgo=' }))
+    expect(music.snapshot().track?.artwork).toBe('data:image/png;base64,iVBORw0KGgo=')
+  })
+
+  it('with the real cache, a cover that fails leaves artwork null', async () => {
+    vi.useRealTimers()
+    const fetch = vi.fn(async () => new Response('<html>', { status: 200, headers: { 'content-type': 'text/html' } }))
+    const { music } = setup(createArtworkCache({ fetch, isPrivate: async () => false }))
+    music.connect(A)
+    music.onState(A, track({ artwork: 'https://img.example.com/cover.jpg' }))
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    await new Promise((r) => setTimeout(r, 10))
+    expect(music.snapshot().track?.artwork).toBeNull()
+  })
+})
+
+describe('createMusicProvider', () => {
+  const config: Config = { ...DEFAULT_CONFIG, locale: 'en' }
+
+  function provider() {
+    const t = setup()
+    t.music.connect(A)
+    t.music.onState(A, track({ tabId: 1 }))
+    return { ...t, provider: createMusicProvider({ music: t.music, config: () => config }) }
+  }
+
+  it('publishes the snapshot on companion:music', async () => {
+    const { provider: p } = provider()
+    expect(p.channel).toBe(COMPANION_MUSIC_CHANNEL)
+    expect(COMPANION_MUSIC_CHANNEL).toBe('companion:music')
+    expect(await p.poll!()).toMatchObject({ linked: true, track: { deviceId: A, tabId: 1 } })
+  })
+
+  it('refuses a command that does not come from this Mac', async () => {
+    const { provider: p, send } = provider()
+    for (const ctx of [PAIRED, undefined]) {
+      await expect(p.commands!.next({ deviceId: A, tabId: 1, instanceId: INSTANCE }, ctx)).rejects.toThrow(tr('en', 'provider.localOnly'))
+    }
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('refuses a bad payload', async () => {
+    const { provider: p, send } = provider()
+    const bad = [
+      null,
+      { deviceId: A, tabId: '1', instanceId: INSTANCE },
+      { deviceId: 'not-a-uuid', tabId: 1, instanceId: INSTANCE },
+      { deviceId: A, tabId: 1, instanceId: INSTANCE, extra: true },
+      { deviceId: A, tabId: -1, instanceId: INSTANCE },
+    ]
+    for (const payload of bad) {
+      await expect(p.commands!.play(payload, LOCAL)).rejects.toThrow(tr('en', 'provider.invalidPayload'))
+    }
+    for (const position of [-1, Number.NaN, Infinity, '3', undefined]) {
+      await expect(p.commands!.seek({ deviceId: A, tabId: 1, instanceId: INSTANCE, position }, LOCAL)).rejects.toThrow(tr('en', 'provider.invalidPayload'))
+    }
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('drives the shown tab', async () => {
+    const { provider: p, send } = provider()
+    for (const action of ['play', 'pause', 'previous', 'next', 'focus'] as const) {
+      expect(await p.commands![action]({ deviceId: A, tabId: 1, instanceId: INSTANCE }, LOCAL)).toEqual({ ok: true })
+      expect(send).toHaveBeenLastCalledWith(A, { type: 'music.command', tabId: 1, action })
+    }
+    expect(await p.commands!.seek({ deviceId: A, tabId: 1, instanceId: INSTANCE, position: 30 }, LOCAL)).toEqual({ ok: true })
+    expect(send).toHaveBeenLastCalledWith(A, { type: 'music.command', tabId: 1, action: 'seek', position: 30 })
+  })
+
+  it('answers musicGone for a tap on a track that is no longer shown', async () => {
+    const { provider: p, send } = provider()
+    expect(await p.commands!.next({ deviceId: A, tabId: 2, instanceId: INSTANCE }, LOCAL)).toEqual({ ok: false, error: tr('en', 'companion.musicGone') })
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('in a demo, shows a fixed track and does nothing on a command', async () => {
+    const { music, send } = setup()
+    const p = createMusicProvider({ music, demo: true, config: () => config })
+    const snap = await p.poll!()
+    expect(snap.linked).toBe(true)
+    expect(snap.track).toMatchObject({
+      title: 'Night Drive', artist: 'Example Artist', album: 'Demo Album', host: 'music.example.com',
+      playing: true, position: 72, duration: 214,
+    })
+    expect(snap.track!.actions).toEqual(['play', 'pause', 'previous', 'next', 'seek'])
+    expect(snap.track!.artwork).toMatch(/^data:image\/svg\+xml/)
+    expect(await p.commands!.next({ deviceId: snap.track!.deviceId, tabId: snap.track!.tabId, instanceId: INSTANCE }, LOCAL)).toEqual({ ok: true })
+    expect(send).not.toHaveBeenCalled()
+  })
+})
