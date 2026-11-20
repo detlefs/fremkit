@@ -66,7 +66,11 @@ const ready = (async () => {
   Object.assign(session, await chrome.storage.session.get(Object.keys(session)))
   if (!local.installId) await saveLocal({ installId: crypto.randomUUID() })
   // A share without its offscreen document did not survive whatever stopped the worker.
-  if (session.share && !(await hasOffscreen())) await saveSession({ share: null })
+  if (session.share && !(await hasOffscreen())) {
+    await saveSession({ share: null })
+    // The tab it named may be Fremmusic's to show again.
+    fremmusic.recheck()
+  }
   // And a document left without a share (the worker stopped mid-start) holds a capture nobody sees.
   if (!session.share && (await hasOffscreen())) await chrome.offscreen.closeDocument().catch(() => undefined)
   // A token without its device id cannot open the socket's handshake: pair again. Only an install

@@ -16,7 +16,8 @@
 //
 // State: `chrome.storage.local.fremmusic = { on?, hosts }` (absent `on` = on; the options page and
 // the popup edit the hosts), `chrome.storage.session.fremmusicTabs = { [tabId]: { manual, incognito,
-// startedAt, track, frameId } }` (a restarted worker keeps its tabs) and
+// startedAt, track, frameId, documentId } }` (a restarted worker keeps its tabs; `documentId` is
+// the top frame's document a manual send follows) and
 // `chrome.storage.session.fremmusicSupport` for the popup. Nothing is sent unless this socket's
 // `ready` said `modules.fremmusic`.
 
@@ -35,6 +36,8 @@ const POSITION_MS = 1_000
 const PING_MS = 20_000
 
 const validId = (id) => Number.isInteger(id) && id >= 0
+/** A document id as Chrome gives it (an opaque string), else undefined. */
+const docId = (id) => (typeof id === 'string' && id.length > 0 && id.length <= 128 ? id : undefined)
 
 /**
  * The popup's backstop for a manual send, run in the tab's top frame (isolated world, which sees the
@@ -88,7 +91,7 @@ export function createFremmusic({
   let hosts = []
   /** The listed hosts' origins the user granted, refreshed when a permission comes or goes. */
   let granted = []
-  /** tabId (as a string key) → `{ manual, incognito, startedAt, track, frameId }`. */
+  /** tabId (as a string key) → `{ manual, incognito, startedAt, track, frameId, documentId }`. */
   let tabs = {}
   /** Whether this socket's `ready` said `modules.fremmusic`: false from a close until the next ready. */
   let support = false
@@ -302,6 +305,7 @@ export function createFremmusic({
         startedAt: typeof e.startedAt === 'number' && Number.isFinite(e.startedAt) && e.startedAt >= 0 ? e.startedAt : now(),
         track: e.track && typeof e.track === 'object' ? normalizeTrack(e.track, e.track.host) : null,
         frameId: validId(e.frameId) ? e.frameId : 0,
+        documentId: docId(e.documentId),
       }
     }
     return out
@@ -380,16 +384,20 @@ export function createFremmusic({
       if (!on || !validId(tabId)) return 'error'
       const tab = await api.tabs.get(tabId).catch(() => null)
       if (!tab || tab.incognito) return 'error'
+      let documentId
       try {
         const [probe] = await api.scripting.executeScript({ target: { tabId, frameIds: [0] }, func: probeMedia })
         if (probe?.result !== true) return 'nomedia'
+        documentId = docId(probe.documentId)
       } catch {
         return 'error'
       }
       const key = String(tabId)
       const fresh = !tabs[key]
-      // Followed before the scripts run, so their first report is taken.
-      if (fresh) tabs[key] = { manual: !listed(tab.url), incognito: false, startedAt: now(), track: null, frameId: 0 }
+      // Followed before the scripts run, so their first report is taken. The document is the one a
+      // manual send follows: it is dropped once that document no longer runs the relay.
+      if (fresh) tabs[key] = { manual: !listed(tab.url), incognito: false, startedAt: now(), track: null, frameId: 0, documentId }
+      else if (documentId) tabs[key].documentId = documentId
       try {
         await inject(tabId)
       } catch {
@@ -415,6 +423,8 @@ export function createFremmusic({
       if (!pattern) return false
       const saved = await readSaved()
       const list = cleanHosts(saved.hosts)
+      // A host already listed keeps its entry: the first grant decided `owned`, and a later one
+      // (whose origins were then already granted) says false anyway.
       if (!list.some((h) => h.pattern === pattern)) list.push({ pattern, owned: owned === true })
       hosts = list
       await storage.local.set({ fremmusic: { ...saved, hosts: list } })
@@ -485,7 +495,16 @@ export function createFremmusic({
       const tab = sender.tab
       if (!tab || !validId(tab.id) || tab.incognito !== false || !validId(sender.frameId)) return
       const key = String(tab.id)
-      const entry = tabs[key]
+      let entry = tabs[key]
+      const documentId = sender.frameId === 0 ? docId(sender.documentId) : undefined
+      // The top frame reports from another document than the one sent by hand: that one is gone
+      // (a new document runs the relay only when its host is listed, which the checks below take).
+      if (entry?.manual && documentId && entry.documentId && documentId !== entry.documentId) {
+        drop(tab.id)
+        entry = undefined
+        save()
+        refresh()
+      }
       const frameUrl = typeof sender.url === 'string' ? sender.url : tab.url
       const byHand = entry?.manual === true && sender.frameId === 0
       if (!byHand && !(listed(tab.url) && listed(frameUrl))) return
@@ -497,6 +516,7 @@ export function createFremmusic({
         startedAt: track ? startedAtAfter(prev, track, now()) : (entry?.startedAt ?? now()),
         track,
         frameId: sender.frameId,
+        documentId: documentId ?? entry?.documentId,
       }
       save()
       refresh({ event: true })
@@ -510,18 +530,26 @@ export function createFremmusic({
     },
 
     /**
-     * A manual tab goes with its document (Chrome reports a same-document route change without
-     * `status: 'loading'`); a listed one stays across loads while its page stays on the list.
+     * A manual tab goes with its document, and only that: Chrome reports a pushState route change
+     * (a music site's next track) as `loading` then `complete` too, so `loading` decides nothing. On
+     * `complete` the followed document is asked whether it still runs the relay; the tab is dropped
+     * when it does not answer. A listed tab stays across loads while its page stays on the list.
      */
     async onTabUpdated(tabId, change, tab) {
       await loaded
-      const entry = tabs[String(tabId)]
+      const key = String(tabId)
+      const entry = tabs[key]
       if (!entry || !change) return
-      const url = typeof change.url === 'string' ? change.url : tab?.url
-      const gone = entry.manual
-        ? change.status === 'loading'
-        : (change.url !== undefined || change.status === 'loading') && !listed(url)
-      if (!gone) return
+      if (entry.manual) {
+        if (change.status !== 'complete') return
+        const target = entry.documentId ? { documentId: entry.documentId } : { frameId: 0 }
+        const alive = await api.tabs.sendMessage(tabId, { type: 'fremmusic.ping' }, target).then((a) => a?.ok === true, () => false)
+        // Dropped, replaced or listed meanwhile: not this check's to decide.
+        if (alive || tabs[key] !== entry || !entry.manual) return
+      } else {
+        const url = typeof change.url === 'string' ? change.url : tab?.url
+        if (!((change.url !== undefined || change.status === 'loading') && !listed(url))) return
+      }
       drop(tabId)
       save()
       refresh()

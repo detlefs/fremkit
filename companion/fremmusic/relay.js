@@ -1,7 +1,8 @@
 // Fremmusic's relay, run in the extension's isolated world of a music tab. It takes what the hook
 // (fremmusic/hook.js, in the page's world) dispatches and hands it to the worker as `music.event`,
 // at most four a second (a report held back is replaced by the next, and the last one is sent at
-// the end); and it hands the worker's `fremmusic.command` to the hook.
+// the end); it hands the worker's `fremmusic.command` to the hook, and answers its
+// `fremmusic.ping` (whether this document still runs the relay).
 //
 // A classic script, registered with chrome.scripting: no import. It forwards the fields
 // normalizeTrack (lib/music.js) reads, each of the type it reads, and nothing else; the worker
@@ -110,9 +111,20 @@
     if (report) offer(report)
   })
 
-  chrome.runtime.onMessage.addListener((message, sender) => {
+  chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (!alive() || sender?.id !== chrome.runtime.id) return
-    if (message === null || typeof message !== 'object' || message.type !== 'fremmusic.command') return
+    if (message === null || typeof message !== 'object') return
+    // The worker asks whether the document it followed still runs this relay (a manual send is
+    // dropped once it does not). The answer carries nothing from the page.
+    if (message.type === 'fremmusic.ping') {
+      try {
+        respond({ ok: true })
+      } catch {
+        // the worker stopped listening
+      }
+      return
+    }
+    if (message.type !== 'fremmusic.command') return
     const action = message.action
     if (!ACTIONS.includes(action)) return
     const command = { action }

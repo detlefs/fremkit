@@ -49,7 +49,7 @@ function fakeChrome({
       getRegisteredContentScripts: async ({ ids }: { ids: string[] }) => registered.filter((s) => ids.includes(s.id)),
       unregisterContentScripts: vi.fn(async ({ ids }: { ids: string[] }) => void (registered = registered.filter((s) => !ids.includes(s.id)))),
       registerContentScripts: vi.fn(async (list: Array<{ id: string }>) => void registered.push(...list)),
-      executeScript: vi.fn(async (opts: { func?: unknown }) => (opts.func ? [{ frameId: 0, result: media }] : [{ frameId: 0 }])),
+      executeScript: vi.fn(async (opts: { func?: unknown }) => (opts.func ? [{ frameId: 0, documentId: 'DOC1', result: media }] : [{ frameId: 0, documentId: 'DOC1' }])),
     },
     tabs: {
       query: async () => [...tabs.values()],
@@ -59,7 +59,7 @@ function fakeChrome({
         return t
       },
       update: vi.fn(async () => undefined),
-      sendMessage: vi.fn(async () => undefined),
+      sendMessage: vi.fn(async (..._args: unknown[]): Promise<unknown> => undefined),
     },
     windows: { update: vi.fn(async () => undefined) },
   }
@@ -69,6 +69,7 @@ function fakeChrome({
 const sender = (over: Record<string, unknown> = {}, tab: Partial<Tab> = {}) => ({
   id: 'ext',
   frameId: 0,
+  documentId: 'DOC1',
   url: MUSIC,
   tab: { id: 7, url: MUSIC, windowId: 1, incognito: false, ...tab },
   ...over,
@@ -323,17 +324,43 @@ describe('companion/fremmusic.js', () => {
     expect(f.store.session.fremmusicTabs?.['8']).toBeUndefined()
   })
 
-  it('drops a manual tab on a full load but keeps it on a same-document change', async () => {
+  it('never drops a manual tab on loading alone: a route change (loading, then complete) with a live relay keeps it', async () => {
+    const f = await makeFremmusic({ hosts: [], open: [{ id: 9, url: RADIO, windowId: 1 }] })
+    f.greet()
+    await f.music.sendTab(9)
+    expect(f.store.session.fremmusicTabs['9']).toMatchObject({ manual: true, documentId: 'DOC1' })
+    await f.music.onPageEvent(report(), sender({ url: RADIO }, { id: 9, url: RADIO }))
+    // A pushState route change, as Chrome often reports it: loading with the URL, then complete.
+    await f.music.onTabUpdated(9, { status: 'loading', url: `${RADIO}station/2` }, { id: 9, url: `${RADIO}station/2` })
+    expect(f.store.session.fremmusicTabs['9']).toBeDefined()
+    expect(f.api.tabs.sendMessage).not.toHaveBeenCalled()
+    f.api.tabs.sendMessage.mockImplementation(async () => ({ ok: true }))
+    await f.music.onTabUpdated(9, { status: 'complete' }, { id: 9, url: `${RADIO}station/2` })
+    expect(f.api.tabs.sendMessage).toHaveBeenCalledWith(9, { type: 'fremmusic.ping' }, { documentId: 'DOC1' })
+    expect(f.store.session.fremmusicTabs['9']).toBeDefined()
+    expect(f.states().at(-1)!.track).toMatchObject({ tabId: 9 })
+  })
+
+  it('drops a manual tab when its document no longer answers the ping', async () => {
     const f = await makeFremmusic({ hosts: [], open: [{ id: 9, url: RADIO, windowId: 1 }] })
     f.greet()
     await f.music.sendTab(9)
     await f.music.onPageEvent(report(), sender({ url: RADIO }, { id: 9, url: RADIO }))
-    // A route change inside the page: Chrome says the URL, no loading.
-    await f.music.onTabUpdated(9, { url: `${RADIO}station/2` }, { id: 9, url: `${RADIO}station/2` })
-    expect(f.store.session.fremmusicTabs['9']).toBeDefined()
+    f.api.tabs.sendMessage.mockImplementation(async () => {
+      throw new Error('No document')
+    })
+    await f.music.onTabUpdated(9, { status: 'complete' }, { id: 9, url: 'https://other.example.com/' })
+    expect(f.store.session.fremmusicTabs['9']).toBeUndefined()
+    expect(f.states().at(-1)!.track).toBeNull()
+  })
+
+  it('drops a manual tab when its top frame reports from another document', async () => {
+    const f = await makeFremmusic({ hosts: [], open: [{ id: 9, url: RADIO, windowId: 1 }] })
+    f.greet()
+    await f.music.sendTab(9)
+    await f.music.onPageEvent(report(), sender({ url: RADIO }, { id: 9, url: RADIO }))
     expect(f.states().at(-1)!.track).toMatchObject({ tabId: 9 })
-    // A new document: the activeTab grant and the scripts are gone with it.
-    await f.music.onTabUpdated(9, { status: 'loading', url: 'https://other.example.com/' }, { id: 9, url: 'https://other.example.com/' })
+    await f.music.onPageEvent(report({ title: 'Other' }), sender({ url: RADIO, documentId: 'DOC2' }, { id: 9, url: RADIO }))
     expect(f.store.session.fremmusicTabs['9']).toBeUndefined()
     expect(f.states().at(-1)!.track).toBeNull()
   })
@@ -449,6 +476,9 @@ describe('worker.js wires Fremmusic', () => {
       expect(worker.indexOf(`case '${type}':`), type).toBeGreaterThan(worker.indexOf('isOwnContext(sender, OWN)'))
     }
     expect(worker).toContain('fremplayTabId: () => session.share?.tabId ?? null')
+    // Every place a share ends rechecks the shown tab, the stale one cleared at boot included.
+    const boot = worker.slice(worker.indexOf('const ready = (async () => {'), worker.indexOf('async function saveLocal('))
+    expect(boot).toMatch(/await saveSession\(\{ share: null \}\)\n(\s+\/\/.*\n)*\s+fremmusic\.recheck\(\)/)
     expect(worker).toContain('fremmusic.onTabRemoved(tabId)')
     expect(worker).toContain('fremmusic.onTabUpdated(tabId, changeInfo, tab)')
   })

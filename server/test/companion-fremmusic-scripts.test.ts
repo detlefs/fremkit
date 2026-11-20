@@ -643,8 +643,8 @@ function runRelay() {
   const raw = (detail: unknown) => {
     for (const fn of listeners[EVENT] ?? []) fn({ detail })
   }
-  const message = (m: unknown, sender: unknown = { id: 'ext' }) => {
-    for (const fn of onMessage) fn(m, sender)
+  const message = (m: unknown, sender: unknown = { id: 'ext' }, respond: (answer: unknown) => void = () => undefined) => {
+    for (const fn of onMessage) (fn as (m: unknown, s: unknown, r: (a: unknown) => void) => unknown)(m, sender, respond)
   }
   const commands = () => dispatched.filter((d) => d.type === CMD).map((d) => JSON.parse(d.detail as string))
   return { run, window, runtime, listeners, onMessage, sent, post, raw, message, commands, advance }
@@ -705,6 +705,19 @@ describe('fremmusic/relay.js', () => {
     r.message({ type: 'other', action: 'play' })
     r.message({ type: 'fremmusic.command', action: 'play' }, { id: 'another-extension' })
     expect(r.commands()).toEqual([{ action: 'next' }, { action: 'seek', position: 12.5 }])
+  })
+
+  it("answers the worker's liveness ping, and only this extension's", () => {
+    const r = runRelay()
+    const answers: unknown[] = []
+    r.message({ type: 'fremmusic.ping' }, { id: 'ext' }, (a) => answers.push(a))
+    r.message({ type: 'fremmusic.ping' }, { id: 'another-extension' }, (a) => answers.push(a))
+    expect(answers).toEqual([{ ok: true }])
+    expect(r.commands()).toEqual([])
+    // An orphaned relay does not say it is alive.
+    delete r.runtime.id
+    r.message({ type: 'fremmusic.ping' }, { id: 'ext' }, (a) => answers.push(a))
+    expect(answers).toHaveLength(1)
   })
 
   it('adds no second listener when injected again', () => {
