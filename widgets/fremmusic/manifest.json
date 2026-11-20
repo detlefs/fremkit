@@ -5,5 +5,5 @@
   "description": { "fr": "La musique d’un onglet de Chrome, avec ses commandes", "en": "The music of a Chrome tab, with its controls" },
   "category": "media",
   "icon": "music", "minSize": [8, 4], "defaultSize": [16, 5],
-  "compact": { "width": 2 },
+  "compact": { "width": 6 },
   "subscriptions": ["companion:music", "companion:music:cover", "companion"], "commands": ["companion:music"] }

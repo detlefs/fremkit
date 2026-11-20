@@ -33,10 +33,10 @@
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .by:empty{display:none}
 
-  /* The progress: elapsed, the bar, the length. The bar's hit area is taller than its line. */
+  /* The progress: elapsed, the bar, the length. The bar's hit area is 44 px, its line centred in it. */
   .progress{display:flex;align-items:center;gap:10px;font-size:calc(13px * var(--text-scale, 1));font-variant-numeric:tabular-nums;color:var(--text-muted, #8b93a0)}
   .progress[hidden]{display:none}
-  .bar{flex:1;min-width:0;position:relative;height:32px;display:flex;align-items:center}
+  .bar{flex:1;min-width:0;position:relative;height:44px;display:flex;align-items:center}
   .bar.seekable{cursor:pointer}
   .track-line{position:relative;width:100%;height:6px;border-radius:3px;background:rgba(255,255,255,.14);overflow:hidden}
   .fill{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:3px;background:var(--accent, #d9b36a)}
@@ -55,9 +55,13 @@
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
   /* A short tile: the words shrink to one line each, the times go. */
-  @media (max-height:170px){
+  @media (max-height:175px){
     .progress .time{display:none}
     .by{font-size:calc(13px * var(--text-scale, 1))}
+    /* The bar keeps its 44 px hit area, laid over the gaps above and below it. */
+    .progress{margin:-12px 0}
+    .side{gap:0}
+    button.ctl.main{width:56px;height:56px}
   }
   /* A narrow tile: no host, and the cover gives the words more room. */
   @media (max-width:420px){
@@ -79,10 +83,10 @@
   html.accent-fill .cover:active{box-shadow:0 0 0 3px var(--on-surface, #0b0d10)}
 
   /*
-   * Compact: the cover, the title and the play-pause button, in a row the bar's height. A narrow
-   * slot keeps the cover and the button; the narrowest the cover alone, with the playing state on
-   * it. Only the button takes a touch: a tap anywhere else belongs to the host, which may open the
-   * full widget above the bar.
+   * Compact: the cover, the title and the play-pause button, in a row the bar's height. Without a
+   * track, a short muted label stands where the title goes. The 40 px bar has no room for a 56 px
+   * button: the cover then carries the playing state. Only the button takes a touch: a tap anywhere
+   * else belongs to the host, which may open the full widget above the bar.
    */
   .mini{display:none}
   html.compact .stage .player,html.compact .stage .msg{display:none}
@@ -103,12 +107,11 @@
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .mini button.ctl.main{pointer-events:auto;width:56px;height:56px}
   .mini button.ctl.main svg{width:24px;height:24px}
-  .stage:not(.track) .mini .mtitle,.stage:not(.track) .mini button.ctl,.stage:not(.track) .mini .state{display:none}
-  @media (max-width:179px){html.compact .mini .mtitle{display:none}}
-  @media (max-width:139px){
-    html.compact .mini button.ctl{display:none}
-    html.compact .stage.track .mini .state{display:flex}
-  }
+  .stage:not(.track) .mini button.ctl,.stage:not(.track) .mini .state{display:none}
+  .stage.loading .mini .mtitle{display:none}
+  .stage:not(.track) .mini .mtitle{font-weight:500;color:var(--text-muted, #8b93a0)}
+  html.on-light .stage:not(.track) .mini .mtitle{color:var(--on-surface, #0b0d10);opacity:.7}
+  @media (max-width:139px){html.compact .mini .mtitle{display:none}}
   /* The bar at its 40 px height: no room for a 56 px button. */
   @media (max-height:56px){
     html.compact .mini button.ctl{display:none}
@@ -172,8 +175,14 @@
     play: { fr: 'Lecture', en: 'Play' },
     pause: { fr: 'Pause', en: 'Pause' },
     showTab: { fr: 'Afficher l’onglet', en: 'Show the tab' },
-    position: { fr: 'Position dans le morceau', en: 'Position in the track' }
+    position: { fr: 'Position dans le morceau', en: 'Position in the track' },
+    // In the bar, where the title goes: a few words for each state without a track.
+    shortNothing: { fr: 'Rien en lecture', en: 'Nothing playing' },
+    shortUnpaired: { fr: 'Installez Companion', en: 'Install Companion' },
+    shortOffline: { fr: 'Navigateur absent', en: 'Browser away' },
+    shortElsewhere: { fr: 'Sur l’Edge du Mac', en: 'On the Mac\'s Edge' }
   }
+  var SHORT = { nothing: L.shortNothing, unpaired: L.shortUnpaired, offline: L.shortOffline, elsewhere: L.shortElsewhere }
 
   var FM = FremkitFremmusic
   var CHANNEL = 'companion:music'
@@ -189,7 +198,10 @@
     // Not this Mac (a paired iPad): the channels are refused there. One sentence, nothing subscribed.
     if (!FM.onMac(location)) {
       stage.className = 'stage elsewhere'
-      var say = function () { setText($('line'), Fremkit.t(L.elsewhere)) }
+      var say = function () {
+        setText($('line'), Fremkit.t(L.elsewhere))
+        setText($('mtitle'), Fremkit.t(SHORT.elsewhere))
+      }
       Fremkit.onLocale(say)
       say()
       return
@@ -252,7 +264,10 @@
       var art = FM.coverOf(t, cover)
       paintArt($('art'), $('note'), art)
       paintArt($('mart'), $('mnote'), art)
-      if (!t) return
+      if (!t) {
+        setText($('mtitle'), SHORT[state] ? Fremkit.t(SHORT[state]) : '')
+        return
+      }
       setText($('title'), t.title || t.host || '')
       setText($('mtitle'), t.title || t.host || '')
       setText($('by'), [t.artist, t.album].filter(function (s) { return typeof s === 'string' && s }).join(' — '))
@@ -268,7 +283,8 @@
       var which = buttons.indexOf('pause') >= 0 ? 'pause' : buttons.indexOf('play') >= 0 ? 'play' : null
       paintToggle($('toggle'), which)
       paintToggle($('mtoggle'), which)
-      $('mstate').classList.toggle('pausing', t.playing !== true)
+      // The state on the cover: the pause bars while playing, as the button shows.
+      $('mstate').classList.toggle('pausing', t.playing === true)
       $('bar').classList.toggle('seekable', FM.seekTo(t, 0) !== null)
       tick()
     }
@@ -296,7 +312,12 @@
       tick()
     })
 
-    setInterval(tick, 1000)
+    // Only a playing track on a full tile moves: the bar has no progress line, a paused one stands still.
+    setInterval(function () {
+      if (Fremkit.compact || document.documentElement.classList.contains('compact')) return
+      var t = track()
+      if (t && t.playing === true) tick()
+    }, 1000)
     Fremkit.onLocale(render)
     Fremkit.subscribe(CHANNEL, function (s) { music = s && typeof s === 'object' ? s : null; render() })
     Fremkit.subscribe(COVER_CHANNEL, function (s) { cover = s && typeof s === 'object' ? s : null; render() })

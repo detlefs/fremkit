@@ -60,7 +60,7 @@ describe('the fremmusic manifest', () => {
     expect(m.subscriptions).toEqual(expect.arrayContaining([COMPANION_MUSIC_CHANNEL, COMPANION_MUSIC_COVER_CHANNEL, COMPANION_CHANNEL]))
     expect(m.commands).toEqual([COMPANION_MUSIC_CHANNEL])
     expect(m.settingsSchema ?? {}).toEqual({})
-    expect(m.compact).toEqual({ width: 2 })
+    expect(m.compact).toEqual({ width: 6 })
   })
 })
 
