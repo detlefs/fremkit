@@ -447,6 +447,27 @@ describe('companion/fremmusic.js', () => {
       expect(f.store.local.fremmusic.hosts).toEqual([{ pattern: 'eu.radio.example.org', owned: false }])
     })
 
+    it("takes the popup's owned, read when it opened, over a cold worker's late read after a fast Allow", async () => {
+      // The worker reads the permissions only after Chrome already granted them.
+      const f = await makeFremmusic({ hosts: [], granted: LIVE_ORIGINS, open: [{ id: 9, url: LIVE, windowId: 1 }] })
+      await f.music.expectGrant(9, true)
+      expect(f.store.session.fremmusicExpect).toMatchObject({ owned: true })
+      await added(f)({ origins: LIVE_ORIGINS })
+      expect(f.store.local.fremmusic.hosts).toEqual([{ pattern: 'eu.radio.example.org', owned: true }])
+      // The popup saw them granted already: not Fremmusic's to give back.
+      const held = await makeFremmusic({ hosts: [], granted: [], open: [{ id: 9, url: LIVE, windowId: 1 }] })
+      await held.music.expectGrant(9, false)
+      expect(held.store.session.fremmusicExpect).toMatchObject({ owned: false })
+    })
+
+    it('reads owned itself when the popup sends none, or something else than a boolean', async () => {
+      for (const owned of [undefined, 'yes', 1]) {
+        const f = await makeFremmusic({ hosts: [], granted: [], open: [{ id: 9, url: LIVE, windowId: 1 }] })
+        await f.music.expectGrant(9, owned)
+        expect(f.store.session.fremmusicExpect, String(owned)).toMatchObject({ owned: true })
+      }
+    })
+
     it('does nothing for a grant that lands after 60 s', async () => {
       const f = await makeFremmusic({ hosts: [], granted: [], open: [{ id: 9, url: LIVE, windowId: 1 }] })
       await f.music.expectGrant(9)
@@ -681,6 +702,11 @@ describe('worker.js wires Fremmusic', () => {
       expect(worker.indexOf(`case '${type}':`), type).toBeGreaterThan(worker.indexOf('isOwnContext(sender, OWN)'))
     }
     expect(worker).toContain('fremplayTabId: () => session.share?.tabId ?? null')
+    // The popup's owned, read when it opened, goes with the announcement.
+    expect(worker).toContain('fremmusic.expectGrant(msg.tabId, msg.owned)')
+    const popup = source('popup.js')
+    expect(popup).toMatch(/musicHeld = await chrome\.permissions\.contains\(\{ origins: host\.permissions \}\)/)
+    expect(popup).toContain("ask('expectMusicGrant', typeof musicHeld === 'boolean' ? { tabId: tab.id, owned: !musicHeld } : { tabId: tab.id })")
     // Every place a share ends rechecks the shown tab, the stale one cleared at boot included.
     const boot = worker.slice(worker.indexOf('const ready = (async () => {'), worker.indexOf('async function saveLocal('))
     expect(boot).toMatch(/await saveSession\(\{ share: null \}\)\n(\s+\/\/.*\n)*\s+fremmusic\.recheck\(\)/)

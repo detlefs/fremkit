@@ -72,6 +72,12 @@ const shotTimers = new Map()
 
 /** What the popup found in the tab for Fremmusic: null until it looked, else `{ media, title, artist, playing }`. */
 let music = null
+/**
+ * Whether the tab's exact host origins were granted when the popup opened (null: not known). Read
+ * then, not at the click: a cold worker answering `expectMusicGrant` after a fast Allow would read
+ * them granted already, and list the host as not Fremmusic's to give back.
+ */
+let musicHeld = null
 /** Fremmusic is being switched, sent or listed. */
 let musicBusy = false
 /** The key of the error under Fremmusic's card, if any. */
@@ -153,6 +159,8 @@ async function inspectMusic() {
     } catch {
       // chrome:// pages, the Web Store, the PDF viewer…: nothing to show.
     }
+    const host = musicHost()
+    if (host) musicHeld = await chrome.permissions.contains({ origins: host.permissions }).catch(() => null)
   }
   music = found
 }
@@ -536,9 +544,10 @@ $('fremmusicalways').addEventListener('click', () => {
   if (musicBusy || !host || !Number.isInteger(tab?.id)) return
   musicError = null
   // Chrome's prompt may close this popup before it can say `fremmusicAlways`: the worker is told
-  // first, reads `owned` itself, and lists the host when the grant lands (fremmusic.js `expectGrant`).
-  // Said again from here when the popup is still open: the worker lists it once, with its own `owned`.
-  ask('expectMusicGrant', { tabId: tab.id })
+  // first, with `owned` as the popup read it when it opened (the worker reads it itself only when
+  // the popup could not), and lists the host when the grant lands (fremmusic.js `expectGrant`).
+  // Said again from here when the popup is still open: the worker lists it once, with that `owned`.
+  ask('expectMusicGrant', typeof musicHeld === 'boolean' ? { tabId: tab.id, owned: !musicHeld } : { tabId: tab.id })
   // The tab's exact host, http and https, never a wildcard. Both calls go out in this task, `contains`
   // first: Chrome answers them in order, so `had` is the state before this request, and the request
   // is still within the click. `owned` (not granted before) is what lets Remove give them back; it

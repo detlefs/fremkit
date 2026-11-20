@@ -1065,7 +1065,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       return reply(fremmusic.alwaysShow(msg.tabId, msg.owned === true).then((ok) => ({ ok })))
     // The popup is about to ask Chrome for the tab's host; the prompt may close it before `fremmusicAlways`.
     case 'expectMusicGrant':
-      return reply(fremmusic.expectGrant(msg.tabId).then(() => ({ ok: true })))
+      return reply(fremmusic.expectGrant(msg.tabId, msg.owned).then(() => ({ ok: true })))
     // Chrome's prompt was refused while the popup was still open.
     case 'cancelMusicGrant':
       return reply(fremmusic.cancelGrant(msg.tabId).then(() => ({ ok: true })))

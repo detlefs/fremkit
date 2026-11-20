@@ -514,8 +514,9 @@ export function createFremmusic({
      */
     async alwaysShow(tabId, owned) {
       await loaded
-      // Announced first (`expectGrant`): the worker's `owned`, read before the prompt, wins over the
-      // popup's, and the announcement is used up so its grant does not list the host a second time.
+      // Announced first (`expectGrant`): the announced `owned`, read before the prompt, wins over the
+      // one read at the click, and the announcement is used up so its grant does not list the host a
+      // second time.
       const e = expected?.tabId === tabId && now() <= expected.until ? takeExpected() : null
       return listHost(tabId, e ? e.owned : owned, e ? e.pattern : null)
     },
@@ -529,22 +530,26 @@ export function createFremmusic({
     /**
      * The popup is about to ask Chrome for the tab's exact host. Chrome's prompt may close the popup
      * before it can say `fremmusicAlways`, so a grant of those origins within GRANT_MS lists the host
-     * here. `owned` is read now, before the prompt: whether the origins were already granted.
+     * here. `owned` (whether the origins were not granted yet) is the popup's, read when it opened:
+     * a worker woken by this message may only get to read them once a fast Allow has granted them.
+     * Read here only when the popup sends none.
      */
-    async expectGrant(tabId) {
+    async expectGrant(tabId, owned) {
       await loaded
       if (!validId(tabId)) return
       const tab = await api.tabs.get(tabId).catch(() => null)
       if (!tab || tab.incognito) return
       const parsed = parseMusicHost(hostOfUrl(tab.url) ?? '')
       if (!parsed) return
-      let had
-      try {
-        had = await api.permissions.contains({ origins: parsed.permissions })
-      } catch {
-        return
+      let mine = typeof owned === 'boolean' ? owned : undefined
+      if (mine === undefined) {
+        try {
+          mine = !(await api.permissions.contains({ origins: parsed.permissions }))
+        } catch {
+          return
+        }
       }
-      expected = { tabId, pattern: parsed.pattern, origins: parsed.permissions, owned: !had, until: now() + GRANT_MS }
+      expected = { tabId, pattern: parsed.pattern, origins: parsed.permissions, owned: mine, until: now() + GRANT_MS }
       await storage.session.set({ fremmusicExpect: expected }).catch(() => undefined)
     },
 
