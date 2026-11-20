@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_CONFIG, type Config } from '../src/config/schema.js'
 import { createArtworkCache, type ArtworkCache } from '../src/companion/artwork.js'
-import { COMPANION_MUSIC_CHANNEL, CompanionMusic, createMusicProvider, MUSIC_PUBLISH_MS } from '../src/companion/music.js'
+import { COMPANION_MUSIC_CHANNEL, COMPANION_MUSIC_COVER_CHANNEL, CompanionMusic, coverKeyOf, createMusicCoverProvider, createMusicProvider, MUSIC_PUBLISH_MS } from '../src/companion/music.js'
 import type { MusicTrack, ServerMessage } from '../src/companion/protocol.js'
 import { tr } from '../src/i18n.js'
 import type { CommandContext } from '../src/providers/types.js'
@@ -39,15 +39,19 @@ function stubArtwork(): ArtworkCache & { ready: Map<string, string>; waiting: Ma
     ready,
     waiting,
     get: (url) => (url.startsWith('data:') ? url : ready.get(url) ?? null),
-    want: (url, onReady) => { if (!url.startsWith('data:')) waiting.set(url, onReady) },
+    want: (url, onReady) => {
+      if (!url.startsWith('data:') && onReady) waiting.set(url, onReady)
+      return Promise.resolve()
+    },
   }
 }
 
 function setup(artwork: ArtworkCache = stubArtwork()) {
   const send = vi.fn<(deviceId: string, msg: ServerMessage) => void>()
   const changed = vi.fn<() => void>()
-  const music = new CompanionMusic({ send, changed, artwork })
-  return { send, changed, music }
+  const coverChanged = vi.fn<() => void>()
+  const music = new CompanionMusic({ send, changed, coverChanged, artwork })
+  return { send, changed, coverChanged, music }
 }
 
 beforeEach(() => { vi.useFakeTimers() })
@@ -167,39 +171,77 @@ describe('CompanionMusic', () => {
     expect(music.snapshot().track?.position).toBe(9)
   })
 
-  it('publishes the state with no artwork at once, then again with the cover', () => {
+  it('publishes the track at once with its coverKey, and the cover on its own channel once it is in', () => {
     const art = stubArtwork()
-    const { music, changed } = setup(art)
+    const { music, changed, coverChanged } = setup(art)
     music.connect(A)
     vi.advanceTimersByTime(MUSIC_PUBLISH_MS)
     changed.mockClear()
     const url = 'https://img.example.com/cover.jpg'
     music.onState(A, track({ artwork: url }))
     expect(changed).toHaveBeenCalledTimes(1)
-    expect(music.snapshot().track?.artwork).toBeNull()
+    const key = coverKeyOf(url)
+    expect(music.snapshot().track).toMatchObject({ coverKey: key })
+    expect(music.snapshot().track).not.toHaveProperty('artwork')
+    expect(coverChanged).toHaveBeenCalledTimes(1)
+    expect(music.coverSnapshot()).toEqual({ key, artwork: null })
     art.ready.set(url, 'data:image/jpeg;base64,AAAA')
     art.waiting.get(url)!()
     vi.advanceTimersByTime(MUSIC_PUBLISH_MS)
-    expect(changed).toHaveBeenCalledTimes(2)
-    expect(music.snapshot().track?.artwork).toBe('data:image/jpeg;base64,AAAA')
+    expect(coverChanged).toHaveBeenCalledTimes(2)
+    expect(music.coverSnapshot()).toEqual({ key, artwork: 'data:image/jpeg;base64,AAAA' })
+    // The cover came in: the track channel has nothing new to say.
+    expect(changed).toHaveBeenCalledTimes(1)
   })
 
-  it('passes a page’s data: artwork through as is', () => {
+  it('does not republish the cover while the position moves on the same track', () => {
+    const art = stubArtwork()
+    const url = 'https://img.example.com/cover.jpg'
+    art.ready.set(url, 'data:image/jpeg;base64,AAAA')
+    const { music, changed, coverChanged } = setup(art)
+    music.connect(A)
+    for (let i = 0; i < 5; i++) {
+      music.onState(A, track({ artwork: url, position: i }))
+      vi.advanceTimersByTime(1_000)
+    }
+    expect(changed.mock.calls.length).toBeGreaterThanOrEqual(5)
+    expect(coverChanged).toHaveBeenCalledTimes(1)
+  })
+
+  it('publishes the cover again when the shown cover changes or goes', () => {
+    const { music, coverChanged } = setup()
+    music.connect(A)
+    music.onState(A, track({ artwork: 'https://img.example.com/1.jpg' }))
+    vi.advanceTimersByTime(MUSIC_PUBLISH_MS)
+    music.onState(A, track({ artwork: 'https://img.example.com/2.jpg' }))
+    vi.advanceTimersByTime(MUSIC_PUBLISH_MS)
+    expect(music.coverSnapshot().key).toBe(coverKeyOf('https://img.example.com/2.jpg'))
+    music.forget(A)
+    vi.advanceTimersByTime(MUSIC_PUBLISH_MS)
+    expect(coverChanged).toHaveBeenCalledTimes(3)
+    expect(music.coverSnapshot()).toEqual({ key: null, artwork: null })
+  })
+
+  it('passes a page’s data: artwork through as is, on the cover channel', () => {
     const { music } = setup()
     music.connect(A)
-    music.onState(A, track({ artwork: 'data:image/png;base64,iVBORw0KGgo=' }))
-    expect(music.snapshot().track?.artwork).toBe('data:image/png;base64,iVBORw0KGgo=')
+    const data = 'data:image/png;base64,iVBORw0KGgo='
+    music.onState(A, track({ artwork: data }))
+    expect(music.coverSnapshot()).toEqual({ key: coverKeyOf(data), artwork: data })
   })
 
   it('with the real cache, a cover that fails leaves artwork null', async () => {
     vi.useRealTimers()
     const fetch = vi.fn(async () => new Response('<html>', { status: 200, headers: { 'content-type': 'text/html' } }))
-    const { music } = setup(createArtworkCache({ fetch, isPrivate: async () => false }))
+    const real = createArtworkCache({ fetch, isPrivate: async () => false })
+    const settled: Promise<void>[] = []
+    const artwork: ArtworkCache = { get: real.get, want: (url, onReady) => { const p = real.want(url, onReady); settled.push(p); return p } }
+    const { music } = setup(artwork)
     music.connect(A)
     music.onState(A, track({ artwork: 'https://img.example.com/cover.jpg' }))
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
-    await new Promise((r) => setTimeout(r, 10))
-    expect(music.snapshot().track?.artwork).toBeNull()
+    await Promise.all(settled)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(music.coverSnapshot()).toEqual({ key: coverKeyOf('https://img.example.com/cover.jpg'), artwork: null })
   })
 })
 
@@ -212,6 +254,10 @@ describe('createMusicProvider', () => {
     t.music.onState(A, track({ tabId: 1 }))
     return { ...t, provider: createMusicProvider({ music: t.music, config: () => config }) }
   }
+
+  it('names the cover channel in the companion family', () => {
+    expect(COMPANION_MUSIC_COVER_CHANNEL).toBe('companion:music:cover')
+  })
 
   it('publishes the snapshot on companion:music', async () => {
     const { provider: p } = provider()
@@ -264,7 +310,8 @@ describe('createMusicProvider', () => {
 
   it('in a demo, shows a fixed track and does nothing on a command', async () => {
     const { music, send } = setup()
-    const p = createMusicProvider({ music, demo: true, config: () => config })
+    let now = 50_000
+    const p = createMusicProvider({ music, demo: true, config: () => config, now: () => now })
     const snap = await p.poll!()
     expect(snap.linked).toBe(true)
     expect(snap.track).toMatchObject({
@@ -272,7 +319,15 @@ describe('createMusicProvider', () => {
       playing: true, position: 72, duration: 214,
     })
     expect(snap.track!.actions).toEqual(['play', 'pause', 'previous', 'next', 'seek'])
-    expect(snap.track!.artwork).toMatch(/^data:image\/svg\+xml/)
+    const cover = await createMusicCoverProvider({ music, demo: true }).poll!()
+    expect(cover.key).toBe(snap.track!.coverKey)
+    expect(cover.artwork).toMatch(/^data:image\/svg\+xml/)
+    // It plays on: a later poll is where interpolating from the first one would put it.
+    now += 10_000
+    const later = (await p.poll!()).track!
+    expect(later.position).toBeCloseTo(82)
+    expect(later.readAt).toBe(now)
+    expect(later.position! - snap.track!.position!).toBeCloseTo((later.readAt - snap.track!.readAt) / 1000)
     expect(await p.commands!.next({ deviceId: snap.track!.deviceId, tabId: snap.track!.tabId, instanceId: INSTANCE }, LOCAL)).toEqual({ ok: true })
     expect(send).not.toHaveBeenCalled()
   })

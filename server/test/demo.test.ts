@@ -63,6 +63,16 @@ vi.mock('../src/companion/servers/provider.js', async (orig) => ({ ...(await ori
 vi.mock('../src/brightness/provider.js', async (orig) => ({ ...(await orig<object>()), createBrightnessProvider: spy('brightness') }))
 vi.mock('../src/providers/calendar.js', async (orig) => ({ ...(await orig<object>()), createCalendarProvider: spy('calendar') }))
 vi.mock('../src/apps/icons.js', async (orig) => ({ ...(await orig<object>()), AppIcons: spy('app-icons') }))
+/** The real network's two doors: a demo's cover cache must go through neither. */
+const net = vi.hoisted(() => ({ publicFetch: [] as string[], resolvesToPrivate: [] as string[] }))
+vi.mock('../src/net/pinned.js', async (orig) => ({
+  ...(await orig<object>()),
+  publicFetch: async (input: string | URL) => { net.publicFetch.push(String(input)); throw new Error('the real network, in a test') },
+}))
+vi.mock('../src/net/private.js', async (orig) => ({
+  ...(await orig<object>()),
+  resolvesToPrivate: async (host: string) => { net.resolvesToPrivate.push(host); return false },
+}))
 vi.mock('../src/secrets/keychain.js', async (orig) => ({ ...(await orig<object>()), KeychainSecretStore: spy('keychain') }))
 
 const { buildApp } = await import('../src/app.js')
@@ -132,8 +142,23 @@ describe('demo mode', () => {
     app = await demoApp()
     const opts = companionOpts.at(-1)!
     expect(opts.demo).toBe(true)
-    // Its own cache, on the demo's network: never `publicFetch`.
-    expect(opts.artwork).toBeDefined()
+    // A cover a browser might still name goes to the demo's network: neither `publicFetch` nor DNS.
+    const artwork = opts.artwork as import('../src/companion/artwork.js').ArtworkCache
+    net.publicFetch.length = 0
+    net.resolvesToPrivate.length = 0
+    await artwork.want('https://img.example.com/cover.jpg')
+    expect(artwork.get('https://img.example.com/cover.jpg')).toBeNull()
+    expect(net.publicFetch).toEqual([])
+    expect(net.resolvesToPrivate).toEqual([])
+  })
+
+  it('the network doors are live: the default cover cache goes through them', async () => {
+    const { createArtworkCache } = await import('../src/companion/artwork.js')
+    net.publicFetch.length = 0
+    net.resolvesToPrivate.length = 0
+    await createArtworkCache().want('https://img.example.com/cover.jpg')
+    expect(net.resolvesToPrivate).toEqual(['img.example.com'])
+    expect(net.publicFetch).toEqual(['https://img.example.com/cover.jpg'])
   })
 
   it('the spies are live: a normal build trips them', async () => {

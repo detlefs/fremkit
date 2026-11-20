@@ -1,7 +1,7 @@
 /**
  * The companion extension, put together: pairing, the extension's socket, the share it carries,
- * the dev tabs it reports, the music tab it shows, and the `companion`, `companion:dev` and
- * `companion:music` providers that show them to the dashboard.
+ * the dev tabs it reports, the music tab it shows, and the `companion`, `companion:dev`,
+ * `companion:music` and `companion:music:cover` providers that show them to the dashboard.
  */
 
 import type { FastifyInstance } from 'fastify'
@@ -11,7 +11,7 @@ import type { Pasteboard } from '../providers/clipboard.js'
 import type { ProviderRegistry } from '../providers/registry.js'
 import { createArtworkCache, type ArtworkCache } from './artwork.js'
 import { COMPANION_DEV_CHANNEL, CompanionDev, createDevProvider, devTabLights, fremdevEnabled } from './dev.js'
-import { COMPANION_MUSIC_CHANNEL, CompanionMusic, createMusicProvider } from './music.js'
+import { COMPANION_MUSIC_CHANNEL, COMPANION_MUSIC_COVER_CHANNEL, CompanionMusic, createMusicCoverProvider, createMusicProvider } from './music.js'
 import { CompanionPairing } from './pairing.js'
 import { PairingLock } from './lock.js'
 import { companionOrigins, EXTENSION_IDS_ENV } from './protocol.js'
@@ -43,7 +43,7 @@ export interface CompanionOptions {
   shotSound?: ShotSound
   /** Fremmusic's covers: fetched through `publicFetch` unless a test or a demo hands its own cache. */
   artwork?: ArtworkCache
-  /** A demo shows a fixed track on `companion:music` and drives no browser from it. */
+  /** A demo shows a fixed track and cover on `companion:music` and its cover channel, and drives no browser. */
   demo?: boolean
 }
 
@@ -74,6 +74,9 @@ export async function createCompanion(opts: CompanionOptions): Promise<Companion
   const refreshMusic = (): void => {
     if (!closed) registry.refresh(COMPANION_MUSIC_CHANNEL)
   }
+  const refreshCover = (): void => {
+    if (!closed) registry.refresh(COMPANION_MUSIC_COVER_CHANNEL)
+  }
 
   // Companion's id, plus a developer's own in FREMKIT_COMPANION_EXTENSION_IDS: no other extension.
   const { origins, ignored } = companionOrigins()
@@ -98,6 +101,7 @@ export async function createCompanion(opts: CompanionOptions): Promise<Companion
   const music = new CompanionMusic({
     send: (deviceId, msg) => sockets.send(deviceId, msg),
     changed: refreshMusic,
+    coverChanged: refreshCover,
     artwork: opts.artwork ?? createArtworkCache(),
   })
   // Assigned right below: the session only calls `changed` once something happens to it.
@@ -119,6 +123,7 @@ export async function createCompanion(opts: CompanionOptions): Promise<Companion
   registry.register(provider)
   registry.register(createDevProvider({ dev, config: () => config.get(), pasteboard: opts.pasteboard }))
   registry.register(createMusicProvider({ music, demo: opts.demo, config: () => config.get() }))
+  registry.register(createMusicCoverProvider({ music, demo: opts.demo }))
 
   let fremdevOnBefore = fremdevOn()
   const unsubscribeConfig = config.onChange?.((next) => {

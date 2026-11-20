@@ -234,7 +234,7 @@ describe('createCompanion', () => {
   it('registers companion:dev and refreshes it when an install reports, and when an extension is paired', async () => {
     const { companion, registry } = await build()
     const channels = registry.register.mock.calls.map(([p]) => (p as { channel: string }).channel)
-    expect(channels).toEqual(['companion', 'companion:dev', 'companion:music'])
+    expect(channels).toEqual(['companion', 'companion:dev', 'companion:music', 'companion:music:cover'])
     registry.refresh.mockClear()
     companion.session.connect('ext', 'Chrome')
     companion.session.onMessage('ext', { type: 'hello', token: 'a'.repeat(43), installId: INSTALL, protocol: 2, modules: ['fremdev'] })

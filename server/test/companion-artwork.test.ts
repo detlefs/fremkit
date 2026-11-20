@@ -10,10 +10,9 @@ function image(bytes: number | Uint8Array, type = 'image/jpeg', headers: Record<
   return new Response(body, { status: 200, headers: { 'content-type': type, ...headers } })
 }
 
-/** Waits for `want` to settle one way or the other: a success calls back, a failure leaves a null entry. */
+/** What `get` answers once `want` has settled, whichever way. */
 async function settle(cache: ReturnType<typeof createArtworkCache>, url: string): Promise<string | null> {
-  const ready = new Promise<void>((resolve) => cache.want(url, resolve))
-  await Promise.race([ready, new Promise((r) => setTimeout(r, 50))])
+  await cache.want(url)
   return cache.get(url)
 }
 
@@ -32,7 +31,7 @@ describe('createArtworkCache', () => {
     const fetch = vi.fn<PublicFetch>()
     const cache = createArtworkCache({ fetch, isPrivate: PUBLIC })
     const data = 'data:image/png;base64,iVBORw0KGgo='
-    cache.want(data, () => {})
+    void cache.want(data, () => {})
     expect(cache.get(data)).toBe(data)
     expect(fetch).not.toHaveBeenCalled()
   })
@@ -41,10 +40,12 @@ describe('createArtworkCache', () => {
     const fetch = vi.fn<PublicFetch>(async () => image(4))
     const cache = createArtworkCache({ fetch, isPrivate: PUBLIC })
     const calls = vi.fn()
-    cache.want(URL_A, calls)
-    cache.want(URL_A, calls)
-    await vi.waitFor(() => expect(calls).toHaveBeenCalledTimes(2))
-    cache.want(URL_A, calls)
+    const first = cache.want(URL_A, calls)
+    const second = cache.want(URL_A, calls)
+    await Promise.all([first, second])
+    expect(calls).toHaveBeenCalledTimes(2)
+    await cache.want(URL_A, calls)
+    expect(calls).toHaveBeenCalledTimes(2)
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 

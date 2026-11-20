@@ -30,14 +30,21 @@ const ACCEPT = 'image/avif,image/webp,image/png,image/jpeg,image/gif;q=0.9'
 export interface ArtworkCache {
   /** The cover for `url` as a `data:` URL: `url` itself when it is one, null until fetched or when it failed. */
   get(url: string): string | null
-  /** Fetches `url` unless it is cached, in flight or a `data:` URL; `onReady` runs once a cover is cached. */
-  want(url: string, onReady: () => void): void
+  /**
+   * Fetches `url` unless it is cached, in flight or a `data:` URL; `onReady` runs once a cover is
+   * cached. The promise settles (never rejects) once `get(url)` gives its final answer.
+   */
+  want(url: string, onReady?: () => void): Promise<void>
 }
 
 export interface ArtworkCacheOptions {
   /** `publicFetch` unless a test or a demo says. */
   fetch?: PublicFetch
-  /** Whether a host is private; `resolvesToPrivate` unless a test or a demo says. */
+  /**
+   * Whether a host is private; `resolvesToPrivate` unless a test or a demo says. Needed on top of
+   * `publicFetch`: its guarded lookup judges names only, and an address literal (`https://10.0.0.1/`,
+   * `https://[::1]/`) is connected to without a lookup, so it would reach the LAN unjudged.
+   */
   isPrivate?: (host: string) => Promise<boolean>
 }
 
@@ -48,8 +55,8 @@ export function createArtworkCache(opts: ArtworkCacheOptions = {}): ArtworkCache
   const isPrivate = opts.isPrivate ?? ((host: string) => resolvesToPrivate(host))
   /** Settled URLs, oldest first: a cover, or null for a failure. */
   const cache = new Map<string, string | null>()
-  /** URLs being fetched, with whoever is waiting for them. */
-  const inFlight = new Map<string, Array<() => void>>()
+  /** URLs being fetched: whoever is waiting for them, and the fetch itself. */
+  const inFlight = new Map<string, { waiting: Array<() => void>; done: Promise<void> }>()
 
   function remember(url: string, value: string | null): void {
     cache.delete(url)
@@ -57,10 +64,9 @@ export function createArtworkCache(opts: ArtworkCacheOptions = {}): ArtworkCache
     while (cache.size > ARTWORK_LRU) cache.delete(cache.keys().next().value!)
   }
 
-  function start(url: string): void {
+  function start(url: string): { waiting: Array<() => void>; done: Promise<void> } {
     const waiting: Array<() => void> = []
-    inFlight.set(url, waiting)
-    void fetchCover(url, fetchImpl, isPrivate).then(
+    const done = fetchCover(url, fetchImpl, isPrivate).then(
       (cover) => cover,
       () => null,
     ).then((cover) => {
@@ -71,6 +77,9 @@ export function createArtworkCache(opts: ArtworkCacheOptions = {}): ArtworkCache
         try { onReady() } catch { /* one listener's failure is not the cache's */ }
       }
     })
+    const entry = { waiting, done }
+    inFlight.set(url, entry)
+    return entry
   }
 
   return {
@@ -83,14 +92,10 @@ export function createArtworkCache(opts: ArtworkCacheOptions = {}): ArtworkCache
       return value
     },
     want(url, onReady) {
-      if (url.startsWith('data:') || cache.has(url)) return
-      const waiting = inFlight.get(url)
-      if (waiting) {
-        waiting.push(onReady)
-        return
-      }
-      start(url)
-      inFlight.get(url)!.push(onReady)
+      if (url.startsWith('data:') || cache.has(url)) return Promise.resolve()
+      const entry = inFlight.get(url) ?? start(url)
+      if (onReady) entry.waiting.push(onReady)
+      return entry.done
     },
   }
 }
