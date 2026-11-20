@@ -71,6 +71,9 @@ try {
   return
 }
 
+// Everything after the flag runs in this one try: whatever the page broke, nothing reaches it.
+try {
+
 const EVENT = '__fremkit_fremmusic__'
 const CMD = '__fremkit_fremmusic_cmd__'
 /** A report that changes only the position goes out at most this often. */
@@ -88,9 +91,13 @@ const MAX_ARTWORK = 48000
 const TO_SESSION = { play: 'play', pause: 'pause', previous: 'previoustrack', next: 'nexttrack', seek: 'seekto' }
 const FROM_SESSION = { play: 'play', pause: 'pause', previoustrack: 'previous', nexttrack: 'next', seekto: 'seek' }
 const ORDER = ['play', 'pause', 'previous', 'next', 'seek']
-const MEDIA_EVENTS = ['play', 'pause', 'ended', 'seeked']
-/** Heard too, to learn which element really plays: a rejected play() never fires it. */
+/**
+ * The media events heard: `playing` too, to learn which element really plays (a rejected play()
+ * never fires it). Every list here is walked by index: a page may have broken Array's iterator.
+ */
 const PLAYING = 'playing'
+const HEARD = ['play', 'pause', 'ended', 'seeked', PLAYING]
+const TEXTS = ['title', 'artist', 'album']
 
 /** The page's handlers, by MediaSession action. */
 const handlers = new MapOf()
@@ -148,8 +155,9 @@ const textOf = (o, key) => {
 const sideOf = (sizes) => {
   if (typeof sizes !== 'string') return 0
   let best = 0
-  for (const part of sizes.split(/\s+/)) {
-    const m = /^(\d+)x(\d+)$/i.exec(part)
+  const parts = sizes.split(/\s+/)
+  for (let i = 0; i < parts.length; i++) {
+    const m = /^(\d+)x(\d+)$/i.exec(parts[i])
     if (m) best = Math.max(best, Number(m[1]) * Number(m[2]))
   }
   return best
@@ -227,9 +235,9 @@ const build = () => {
   const report = { kind: 'media' }
   const metadata = read(metadataProp)
   if (metadata && typeof metadata === 'object') {
-    for (const key of ['title', 'artist', 'album']) {
-      const v = textOf(metadata, key)
-      if (v !== undefined) report[key] = v
+    for (let i = 0; i < TEXTS.length; i++) {
+      const v = textOf(metadata, TEXTS[i])
+      if (v !== undefined) report[TEXTS[i]] = v
     }
     report.artwork = artworkOf(metadata)
   }
@@ -258,8 +266,9 @@ const build = () => {
     report.readAt = now()
   }
   const actions = []
-  for (const action of ORDER) {
-    if (handlers.has(TO_SESSION[action]) || (el !== null && (action === 'play' || action === 'pause' || action === 'seek'))) actions.push(action)
+  for (let i = 0; i < ORDER.length; i++) {
+    const action = ORDER[i]
+    if (handlers.has(TO_SESSION[action]) || (el !== null && (action === 'play' || action === 'pause' || action === 'seek'))) actions[actions.length] = action
   }
   report.actions = actions
   return report
@@ -415,7 +424,7 @@ const follow = (el) => {
   const own = (fn) => (e) => {
     if (!isConnected(el)) fn(e)
   }
-  for (const type of [...MEDIA_EVENTS, PLAYING]) reflectApply(addListener, el, [type, own(onMediaEvent)])
+  for (let i = 0; i < HEARD.length; i++) reflectApply(addListener, el, [HEARD[i], own(onMediaEvent)])
   reflectApply(addListener, el, ['timeupdate', own(() => moved())])
 }
 
@@ -454,9 +463,9 @@ try {
   // a media element the page froze: elements in the document are still heard
 }
 
-for (const type of [...MEDIA_EVENTS, PLAYING]) {
+for (let i = 0; i < HEARD.length; i++) {
   try {
-    reflectApply(addListener, doc, [type, onMediaEvent, true])
+    reflectApply(addListener, doc, [HEARD[i], onMediaEvent, true])
   } catch {
     // no such event here
   }
@@ -513,5 +522,9 @@ try {
   if (isTop || hasMedia()) send()
 } catch {
   // nothing to tell
+}
+
+} catch {
+  // a page that broke what the hook relies on: no hook, and nothing it should notice
 }
 })()

@@ -9,6 +9,8 @@ import { normalizeTrack } from '../../companion/lib/music.js'
 
 const ROOT = join(import.meta.dirname, '..', '..', 'companion')
 const source = (path: string) => readFileSync(join(ROOT, path), 'utf8')
+/** Read once: a test breaks the realm's arrays around `inject()`, and reading a file may iterate. */
+const HOOK = source('fremmusic/hook.js')
 const EVENT = '__fremkit_fremmusic__'
 const CMD = '__fremkit_fremmusic_cmd__'
 const KNOWN_ACTIONS = ['play', 'pause', 'previoustrack', 'nexttrack', 'seekto', 'seekbackward', 'seekforward', 'stop']
@@ -150,7 +152,7 @@ function makePage({ metadata, playbackState, elements = [], top = true }: { meta
   const Date = { now: () => clock }
   const setTimeout = (fn: () => void, ms: number) => void timers.push({ at: clock + (ms ?? 0), fn })
   const inject = (target: unknown = EventTarget) =>
-    new Function('navigator', 'document', 'EventTarget', 'CustomEvent', 'Date', 'setTimeout', 'HTMLMediaElement', 'window', source('fremmusic/hook.js'))(
+    new Function('navigator', 'document', 'EventTarget', 'CustomEvent', 'Date', 'setTimeout', 'HTMLMediaElement', 'window', HOOK)(
       navigator, document, target, FakeCustomEvent, Date, setTimeout, HTMLMediaElement, window,
     )
   /** Moves the clock, running the timers that fall due on the way. */
@@ -201,6 +203,35 @@ describe('fremmusic/hook.js', () => {
     expect(reports[0]).toMatchObject({ kind: 'media', playing: false, actions: [] })
     expect(reports[0]).not.toHaveProperty('title')
     expect(normalizeTrack(reports[0], 'music.example.com')).toBeNull()
+  })
+
+  it("hooks a page that broke Array's iterator: the command listener and the first report, and no error reaches the page", () => {
+    const p = makePage({ metadata: track, playbackState: 'playing' })
+    const iterator = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator)!
+    let thrown: unknown = null
+    // The realm is shared with the test runner: broken around inject() only.
+    Object.defineProperty(Array.prototype, Symbol.iterator, {
+      ...iterator,
+      value() {
+        throw new Error('the page broke arrays')
+      },
+    })
+    try {
+      p.inject()
+    } catch (e) {
+      thrown = e
+    } finally {
+      Object.defineProperty(Array.prototype, Symbol.iterator, iterator)
+    }
+    expect(thrown).toBeNull()
+    expect(p.reports()).toHaveLength(1)
+    expect(p.reports()[0]).toMatchObject({ title: 'Song', playing: true, artwork: 'https://img.example.com/a-96.jpg' })
+    expect(p.listeners[CMD]).toHaveLength(1)
+    for (const type of ['play', 'pause', 'ended', 'seeked', 'playing']) expect(p.listeners[type], type).toHaveLength(1)
+    const next = vi.fn()
+    p.session.setActionHandler('nexttrack', next)
+    p.command({ action: 'next' })
+    expect(next).toHaveBeenCalledTimes(1)
   })
 
   it('reports each metadata, playback state and handler change, calling the originals', () => {
