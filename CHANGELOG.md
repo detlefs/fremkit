@@ -25,6 +25,28 @@ tagged `vX.Y.Z`.
 - **Android app: Forget this Mac on the "Can't reach the Mac" screen.** The app could already
   forget its Mac, but from its settings, which that screen only opens with a long press on the
   Mac's name. The button is now on the screen itself and asks first, as on the iPad.
+- **Fremmusic: a browser tab's music on the Edge.**
+  A new widget shows what a music tab is playing: the cover, the title, the artist and album, a
+  progress bar you can tap to seek, and previous, play or pause and next.
+  It works on any site that declares its media to the browser (YouTube Music, Spotify on the web,
+  Deezer, SoundCloud, a radio…).
+  A tap on the cover brings the tab forward; in the bar it shows the cover, the title and play or
+  pause.
+  When several tabs play, the Edge shows the one that started last, whichever linked browser it is in.
+  No sound leaves the browser, and only the shown track's details reach Fremkit; the cover is
+  downloaded once by Fremkit, from the site that already served it to the browser.
+  It needs Fremkit Companion 0.3.0; on a paired iPad or Android tablet it says it only shows on the
+  Mac's Edge.
+- **Fremkit Companion 0.3.0: Fremmusic in the extension.**
+  The popup gains a Fremmusic card: on a tab that plays, **Show on the Edge** sends it with no new
+  permission, until the tab reloads or goes to another page.
+  **Always show this site** asks Chrome for that one site, and its tabs then show on their own.
+  The extension's options page lists those music sites, where you can add or remove one; removing a
+  site gives back only the access Fremmusic itself asked for.
+  Private (incognito) tabs are never followed, and a tab Fremplay is sharing is never shown.
+  The extension asks for no new permission at install.
+  With an older Fremkit, Fremplay and Fremdev keep working and the popup says to update Fremkit for
+  Fremmusic.
 - **Fremdev**: a new widget lists the dev tabs the Fremkit Companion extension (0.2.0) watches (JS
   errors, failed requests, dev server down), each with a red/orange/green light; tap a row to
   unfold its last 20 errors and failed requests (time, repeat count, message, file:line where it
