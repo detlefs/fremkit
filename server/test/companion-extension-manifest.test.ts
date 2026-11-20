@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 const ROOT = join(import.meta.dirname, '..', '..', 'companion')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
 const manifest = JSON.parse(read('manifest.json'))
-const messages = (locale: string): Record<string, { message: string }> => JSON.parse(read(`_locales/${locale}/messages.json`))
+const messages = (locale: string): Record<string, { message: string; placeholders?: unknown }> => JSON.parse(read(`_locales/${locale}/messages.json`))
 
 /** The extension id Chrome derives from a manifest key: sha256 of the DER key, 32 hex digits mapped to a..p. */
 function extensionId(key: string): string {
@@ -57,8 +57,65 @@ describe('the companion extension', () => {
     expect(Object.keys(manifest.commands).sort()).toEqual(['fremdev-shot', 'fremplay-toggle'])
   })
 
-  it('is version 0.2.0, the first with Fremdev', () => {
-    expect(manifest.version).toBe('0.2.0')
+  it('is version 0.3.0, the first with Fremmusic, asking for exactly what 0.2.0 asked for', () => {
+    expect(manifest.version).toBe('0.3.0')
+    // Fremmusic asks for nothing new: the popup's activeTab grant and the optional host origins cover it.
+    expect(manifest.permissions).toEqual(['tabCapture', 'offscreen', 'scripting', 'activeTab', 'storage'])
+    expect(manifest.optional_permissions).toEqual(['webRequest'])
+    expect(manifest.host_permissions).toEqual(['http://127.0.0.1:4242/*'])
+    expect(manifest.optional_host_permissions).toEqual(['https://*/*', 'http://*/*'])
+  })
+
+  it('says Fremmusic in both languages, with the copy the spec gives', () => {
+    const fr = messages('fr')
+    const en = messages('en')
+    const exact: Record<string, [string, string]> = {
+      fremmusicTitle: ['Fremmusic', 'Fremmusic'],
+      fremmusicSend: ["Afficher sur l'Edge", 'Show on the Edge'],
+      fremmusicAlways: ['Toujours afficher ce site', 'Always show this site'],
+      fremmusicNoMedia: ['Aucune musique dans cet onglet', 'No music in this tab'],
+      fremmusicReloadHint: [
+        "Recharger l'onglet le retire de l'Edge ; « Toujours afficher ce site » le garde.",
+        'Reloading the tab removes it from the Edge; "Always show this site" keeps it.',
+      ],
+      fremmusicUpdate: ['Mettez Fremkit à jour pour utiliser Fremmusic.', 'Update Fremkit to use Fremmusic.'],
+      fremmusicNeedsAccess: ["Chrome n'a pas donné l'accès à ce site.", 'Chrome did not grant access to this site.'],
+      optMusicHosts: ['Sites de musique', 'Music sites'],
+      optMusicHostsNone: ['Aucun site.', 'No site.'],
+    }
+    for (const [key, [inFr, inEn]] of Object.entries(exact)) {
+      expect(fr[key]?.message, key).toBe(inFr)
+      expect(en[key]?.message, key).toBe(inEn)
+    }
+    for (const key of ['optMusicHostAdd', 'optMusicHostRemove', 'optMusicHostRemoveLabel', 'optMusicHostInvalid']) {
+      expect(fr[key]?.message, key).toBeTruthy()
+      expect(en[key]?.message, key).toBeTruthy()
+    }
+    // Worded like Fremdev's host keys: same buttons, and a label naming the host.
+    expect(fr.optMusicHostAdd.message).toBe(fr.optDevHostAdd.message)
+    expect(en.optMusicHostRemove.message).toBe(en.optDevHostRemove.message)
+    expect(en.optMusicHostRemoveLabel.placeholders).toEqual(en.optDevHostRemoveLabel.placeholders)
+    // Every fremmusic*/optMusic* key a page or script uses is in both locales.
+    const used = new Set<string>()
+    for (const text of [...pages, ...scripts].map(read)) {
+      for (const m of text.matchAll(/(?:__MSG_|\bt\(')((?:fremmusic|optMusic)\w*?)(?:__|')/g)) used.add(m[1])
+    }
+    expect(used.size).toBeGreaterThan(0)
+    for (const key of used) {
+      expect(fr[key], key).toBeDefined()
+      expect(en[key], key).toBeDefined()
+    }
+  })
+
+  it("puts Fremmusic's card after Fremdev's in the popup, and its sites beside Fremdev's hosts", () => {
+    const popup = read('popup.html')
+    const dev = popup.indexOf('<section class="module" id="fremdev">')
+    const music = popup.indexOf('<section class="module" id="fremmusic">')
+    expect(dev).toBeGreaterThan(0)
+    expect(music).toBeGreaterThan(dev)
+    for (const id of ['fremmusicswitch', 'fremmusicsend', 'fremmusicalways']) expect(popup).toContain(`id="${id}"`)
+    const options = read('options.html')
+    expect(options.indexOf('__MSG_optMusicHosts__')).toBeGreaterThan(options.indexOf('__MSG_optDevHosts__'))
   })
 
   it('hook and relay share the hot-reload prefixes', () => {

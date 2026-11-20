@@ -382,5 +382,61 @@
   },
   "optShortcutChange": {
     "message": "Change the shortcut"
+  },
+  "fremmusicTitle": {
+    "message": "Fremmusic"
+  },
+  "fremmusicDesc": {
+    "message": "A tab's music on the Edge"
+  },
+  "fremmusicToggle": {
+    "message": "Turn Fremmusic on or off"
+  },
+  "fremmusicSend": {
+    "message": "Show on the Edge"
+  },
+  "fremmusicAlways": {
+    "message": "Always show this site"
+  },
+  "fremmusicNoMedia": {
+    "message": "No music in this tab"
+  },
+  "fremmusicReloadHint": {
+    "message": "Reloading the tab removes it from the Edge; \"Always show this site\" keeps it."
+  },
+  "fremmusicUpdate": {
+    "message": "Update Fremkit to use Fremmusic."
+  },
+  "fremmusicNeedsAccess": {
+    "message": "Chrome did not grant access to this site."
+  },
+  "fremmusicFailed": {
+    "message": "That did not work. Try again."
+  },
+  "optMusicHosts": {
+    "message": "Music sites"
+  },
+  "optMusicHostsHint": {
+    "message": "Tabs on these sites show on the Edge as soon as they play, with no click."
+  },
+  "optMusicHostsNone": {
+    "message": "No site."
+  },
+  "optMusicHostAdd": {
+    "message": "Add"
+  },
+  "optMusicHostRemove": {
+    "message": "Remove"
+  },
+  "optMusicHostRemoveLabel": {
+    "message": "Remove $value$",
+    "placeholders": {
+      "value": {
+        "content": "$1"
+      }
+    }
+  },
+  "optMusicHostInvalid": {
+    "message": "A host (music.example.com) or a pattern with one * in its first label (*.radio.example.org)."
   }
 }
