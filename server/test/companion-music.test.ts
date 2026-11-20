@@ -32,12 +32,15 @@ function track(over: Partial<MusicTrack> = {}): MusicTrack {
 }
 
 /** A cache that never fetches: `get` answers from `ready`, `want` records its callers. */
-function stubArtwork(): ArtworkCache & { ready: Map<string, string>; waiting: Map<string, () => void> } {
+function stubArtwork(): ArtworkCache & { ready: Map<string, string>; waiting: Map<string, () => void>; pinned: Array<string | null> } {
   const ready = new Map<string, string>()
   const waiting = new Map<string, () => void>()
+  const pinned: Array<string | null> = []
   return {
     ready,
     waiting,
+    pinned,
+    pin: (url) => { pinned.push(url) },
     get: (url) => (url.startsWith('data:') ? url : ready.get(url) ?? null),
     want: (url, onReady) => {
       if (!url.startsWith('data:') && onReady) waiting.set(url, onReady)
@@ -235,13 +238,39 @@ describe('CompanionMusic', () => {
     const fetch = vi.fn(async () => new Response('<html>', { status: 200, headers: { 'content-type': 'text/html' } }))
     const real = createArtworkCache({ fetch, isPrivate: async () => false })
     const settled: Promise<void>[] = []
-    const artwork: ArtworkCache = { get: real.get, want: (url, onReady) => { const p = real.want(url, onReady); settled.push(p); return p } }
+    const artwork: ArtworkCache = { get: real.get, pin: real.pin, want: (url, onReady) => { const p = real.want(url, onReady); settled.push(p); return p } }
     const { music } = setup(artwork)
     music.connect(A)
     music.onState(A, track({ artwork: 'https://img.example.com/cover.jpg' }))
     await Promise.all(settled)
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(music.coverSnapshot()).toEqual({ key: coverKeyOf('https://img.example.com/cover.jpg'), artwork: null })
+  })
+})
+
+describe('CompanionMusic and the cover cache', () => {
+  it('pins the shown cover, and lets it go when another or none shows', () => {
+    const art = stubArtwork()
+    const { music } = setup(art)
+    music.connect(A)
+    music.onState(A, track({ artwork: 'https://img.example.com/1.jpg' }))
+    expect(art.pinned.at(-1)).toBe('https://img.example.com/1.jpg')
+    music.onState(A, track({ artwork: 'https://img.example.com/2.jpg' }))
+    expect(art.pinned.at(-1)).toBe('https://img.example.com/2.jpg')
+    music.forget(A)
+    expect(art.pinned.at(-1)).toBeNull()
+  })
+
+  it('keeps the shown cover however many others the cache fetches meanwhile', async () => {
+    const fetch = vi.fn(async () => new Response(new Uint8Array([1]), { status: 200, headers: { 'content-type': 'image/png' } }))
+    const cache = createArtworkCache({ fetch, isPrivate: async () => false })
+    const { music } = setup(cache)
+    const url = 'https://img.example.com/shown.png'
+    music.connect(A)
+    music.onState(A, track({ artwork: url }))
+    await cache.want(url)
+    for (let i = 0; i < 40; i++) await cache.want(`https://img.example.com/other-${i}.png`)
+    expect(music.coverSnapshot()).toEqual({ key: coverKeyOf(url), artwork: 'data:image/png;base64,AQ==' })
   })
 })
 

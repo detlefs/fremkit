@@ -63,15 +63,11 @@ vi.mock('../src/companion/servers/provider.js', async (orig) => ({ ...(await ori
 vi.mock('../src/brightness/provider.js', async (orig) => ({ ...(await orig<object>()), createBrightnessProvider: spy('brightness') }))
 vi.mock('../src/providers/calendar.js', async (orig) => ({ ...(await orig<object>()), createCalendarProvider: spy('calendar') }))
 vi.mock('../src/apps/icons.js', async (orig) => ({ ...(await orig<object>()), AppIcons: spy('app-icons') }))
-/** The real network's two doors: a demo's cover cache must go through neither. */
-const net = vi.hoisted(() => ({ publicFetch: [] as string[], resolvesToPrivate: [] as string[] }))
+/** The real network's other door, beside the DNS lookups in `lookups`: a demo's cover cache goes through neither. */
+const fetched = vi.hoisted(() => [] as string[])
 vi.mock('../src/net/pinned.js', async (orig) => ({
   ...(await orig<object>()),
-  publicFetch: async (input: string | URL) => { net.publicFetch.push(String(input)); throw new Error('the real network, in a test') },
-}))
-vi.mock('../src/net/private.js', async (orig) => ({
-  ...(await orig<object>()),
-  resolvesToPrivate: async (host: string) => { net.resolvesToPrivate.push(host); return false },
+  publicFetch: async (input: string | URL) => { fetched.push(String(input)); throw new Error('the real network, in a test') },
 }))
 vi.mock('../src/secrets/keychain.js', async (orig) => ({ ...(await orig<object>()), KeychainSecretStore: spy('keychain') }))
 
@@ -144,21 +140,27 @@ describe('demo mode', () => {
     expect(opts.demo).toBe(true)
     // A cover a browser might still name goes to the demo's network: neither `publicFetch` nor DNS.
     const artwork = opts.artwork as import('../src/companion/artwork.js').ArtworkCache
-    net.publicFetch.length = 0
-    net.resolvesToPrivate.length = 0
+    fetched.length = 0
+    lookups.length = 0
     await artwork.want('https://img.example.com/cover.jpg')
     expect(artwork.get('https://img.example.com/cover.jpg')).toBeNull()
-    expect(net.publicFetch).toEqual([])
-    expect(net.resolvesToPrivate).toEqual([])
+    expect(fetched).toEqual([])
+    expect(lookups).toEqual([])
   })
 
-  it('the network doors are live: the default cover cache goes through them', async () => {
+  it('the network doors are live: a real cover cache and a real GIF store go through them', async () => {
     const { createArtworkCache } = await import('../src/companion/artwork.js')
-    net.publicFetch.length = 0
-    net.resolvesToPrivate.length = 0
-    await createArtworkCache().want('https://img.example.com/cover.jpg')
-    expect(net.resolvesToPrivate).toEqual(['img.example.com'])
-    expect(net.publicFetch).toEqual(['https://img.example.com/cover.jpg'])
+    const { GifStore } = await import('../src/gifs/store.js')
+    lookups.length = 0
+    fetched.length = 0
+    // Address literals: judged without a DNS query, so this test needs no network either.
+    await createArtworkCache().want('https://192.0.2.1/cover.jpg')
+    await new GifStore({ dataDir: join(tmpdir(), 'fremkit-demo-unused') }).ensureCached('https://198.51.100.1/a.gif').catch(() => {})
+    expect(lookups).toEqual(['192.0.2.1', '198.51.100.1'])
+    // Past the lookup, the cover cache's fetch is `publicFetch`.
+    fetched.length = 0
+    await createArtworkCache({ isPrivate: async () => false }).want('https://img.example.com/cover.jpg')
+    expect(fetched).toEqual(['https://img.example.com/cover.jpg'])
   })
 
   it('the spies are live: a normal build trips them', async () => {

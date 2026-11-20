@@ -195,6 +195,7 @@ export class CompanionMusic implements CompanionMusicHandler {
 
   /** Publishes the cover channel when the shown cover is another one, or has just come in. */
   private checkCover(): void {
+    this.artwork.pin(this.shown()?.track.artwork ?? null)
     const { key, artwork } = this.coverSnapshot()
     const seen = key === null ? 'none' : `${key}:${artwork === null ? 'waiting' : 'in'}`
     if (seen === this.coverSeen) return

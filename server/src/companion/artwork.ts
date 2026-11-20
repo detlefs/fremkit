@@ -35,6 +35,11 @@ export interface ArtworkCache {
    * cached. The promise settles (never rejects) once `get(url)` gives its final answer.
    */
   want(url: string, onReady?: () => void): Promise<void>
+  /**
+   * Keeps `url` from being evicted (null: nothing pinned). The shown track's cover is pinned, so
+   * other covers wanted meanwhile never push it out and a later poll never loses it.
+   */
+  pin(url: string | null): void
 }
 
 export interface ArtworkCacheOptions {
@@ -57,11 +62,19 @@ export function createArtworkCache(opts: ArtworkCacheOptions = {}): ArtworkCache
   const cache = new Map<string, string | null>()
   /** URLs being fetched: whoever is waiting for them, and the fetch itself. */
   const inFlight = new Map<string, { waiting: Array<() => void>; done: Promise<void> }>()
+  let pinned: string | null = null
 
   function remember(url: string, value: string | null): void {
     cache.delete(url)
     cache.set(url, value)
-    while (cache.size > ARTWORK_LRU) cache.delete(cache.keys().next().value!)
+    while (cache.size > ARTWORK_LRU) {
+      // The oldest that is not the pinned one: with ARTWORK_LRU ≥ 2 there always is one.
+      for (const key of cache.keys()) {
+        if (key === pinned) continue
+        cache.delete(key)
+        break
+      }
+    }
   }
 
   function start(url: string): { waiting: Array<() => void>; done: Promise<void> } {
@@ -96,6 +109,9 @@ export function createArtworkCache(opts: ArtworkCacheOptions = {}): ArtworkCache
       const entry = inFlight.get(url) ?? start(url)
       if (onReady) entry.waiting.push(onReady)
       return entry.done
+    },
+    pin(url) {
+      pinned = url
     },
   }
 }

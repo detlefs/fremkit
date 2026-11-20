@@ -144,6 +144,18 @@ describe('createArtworkCache', () => {
     expect(fetch).toHaveBeenCalledTimes(ARTWORK_LRU + 2)
   })
 
+  it('never evicts the pinned URL, and evicts it again once unpinned', async () => {
+    const fetch = vi.fn<PublicFetch>(async () => image(new Uint8Array([1])))
+    const cache = createArtworkCache({ fetch, isPrivate: PUBLIC })
+    await cache.want(URL_A)
+    cache.pin(URL_A)
+    for (let i = 0; i < 2 * ARTWORK_LRU; i++) await cache.want(`https://img.example.com/${i}.jpg`)
+    expect(cache.get(URL_A)).toBe('data:image/jpeg;base64,AQ==')
+    cache.pin(null)
+    for (let i = 0; i < ARTWORK_LRU; i++) await cache.want(`https://img.example.com/more-${i}.jpg`)
+    expect(cache.get(URL_A)).toBeNull()
+  })
+
   it('a failed fetch is kept as null, not retried', async () => {
     const fetch = vi.fn<PublicFetch>(async () => new Response('', { status: 404 }))
     const cache = createArtworkCache({ fetch, isPrivate: PUBLIC })
