@@ -120,10 +120,13 @@ function makePage({ metadata, playbackState, elements = [] }: { metadata?: unkno
     playbackRate = 1
     own: Record<string, Listener[]> = {}
     pauses = 0
+    /** An autoplay the browser refuses: play() rejects and the element stays paused. */
+    blocked = false
     addEventListener(type: string, fn: Listener) {
       ;(this.own[type] ??= []).push(fn)
     }
     play() {
+      if (this.blocked) return Promise.reject(new Error('NotAllowedError'))
       this.paused = false
       return Promise.resolve()
     }
@@ -273,7 +276,7 @@ describe('fremmusic/hook.js', () => {
     const b = media()
     const p = makePage({ elements: [a, b] })
     p.inject()
-    p.mediaEvent('play', b)
+    p.mediaEvent('playing', b)
     p.mediaEvent('pause', b)
     p.command({ action: 'play' })
     expect(b.play).toHaveBeenCalledTimes(1)
@@ -453,6 +456,20 @@ describe('fremmusic/hook.js', () => {
     expect(normalizeTrack(r, 'music.example.com')).toMatchObject({ title: 'z'.repeat(256), artwork: null, playing: true })
   })
 
+  it('reads only the start of a huge title, with the same result', () => {
+    const p = makePage()
+    p.inject()
+    const pair = '\u{1F600}'
+    const head = `${'a'.repeat(1023)}${pair}`
+    p.session.metadata = { title: `${head}${'b'.repeat(5_000_000)}`, artist: head }
+    const r = p.reports().at(-1)
+    expect(r.title).toBe('a'.repeat(1023))
+    expect(r.title).toBe(r.artist)
+    const pairAtCut = `${'c'.repeat(1022)}${pair}${'d'.repeat(5_000_000)}`
+    p.session.metadata = { title: pairAtCut }
+    expect(p.reports().at(-1).title).toBe(`${'c'.repeat(1022)}${pair}`)
+  })
+
   it('keeps the largest report it can build under the relay bound', () => {
     const p = makePage({ playbackState: 'playing' })
     p.inject()
@@ -470,6 +487,7 @@ describe('fremmusic/hook.js', () => {
     void audio.play()
     expect(audio.paused).toBe(false)
     audio.fire('play')
+    audio.fire('playing')
     expect(p.reports().at(-1)).toMatchObject({ playing: true, actions: ['play', 'pause', 'seek'], duration: 120 })
     audio.currentTime = 30
     audio.fire('timeupdate')
@@ -487,6 +505,42 @@ describe('fremmusic/hook.js', () => {
     const n = p.reports().length
     audio.fire('ended')
     expect(p.reports().length).toBe(n + 1)
+  })
+
+  it('never takes an element whose autoplay the browser refused as the one to drive', async () => {
+    const p = makePage({ metadata: track })
+    p.inject()
+    const audio = new p.HTMLMediaElement()
+    audio.blocked = true
+    await expect(audio.play()).rejects.toThrow('NotAllowedError')
+    // no `playing` event: nothing to drive
+    expect(p.reports().at(-1).actions).toEqual([])
+    const played = vi.spyOn(audio, 'play')
+    p.command({ action: 'play' })
+    p.command({ action: 'pause' })
+    expect(played).not.toHaveBeenCalled()
+    expect(audio.pauses).toBe(0)
+  })
+
+  it('lets go of an element outside the document once it has ended, or once another plays', () => {
+    const p = makePage({ metadata: track })
+    p.inject()
+    const first = new p.HTMLMediaElement()
+    const second = new p.HTMLMediaElement()
+    void first.play()
+    first.fire('playing')
+    expect(p.reports().at(-1).actions).toEqual(['play', 'pause', 'seek'])
+    void second.play()
+    second.fire('playing')
+    first.paused = true
+    p.command({ action: 'pause' })
+    expect(second.pauses).toBe(1)
+    expect(first.pauses).toBe(0)
+    second.ended = true
+    second.fire('ended')
+    expect(p.reports().at(-1).actions).toEqual([])
+    p.command({ action: 'play' })
+    expect(second.paused).toBe(true)
   })
 
   it("wraps HTMLMediaElement.prototype.play like the page's own, and lets its errors through", () => {
@@ -512,11 +566,11 @@ describe('fremmusic/hook.js', () => {
     const a = media()
     const p = makePage({ elements: [a] })
     p.inject()
-    p.mediaEvent('play', { tagName: 'DIV', play: vi.fn() } as never)
+    p.mediaEvent('playing', { tagName: 'DIV', play: vi.fn() } as never)
     p.command({ action: 'play' })
     expect(a.play).toHaveBeenCalledTimes(1)
     const gone = media({ isConnected: false })
-    p.mediaEvent('play', gone)
+    p.mediaEvent('playing', gone)
     p.command({ action: 'play' })
     expect(a.play).toHaveBeenCalledTimes(2)
     expect(gone.play).not.toHaveBeenCalled()

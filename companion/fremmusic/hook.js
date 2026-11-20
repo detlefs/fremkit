@@ -85,6 +85,8 @@ const TO_SESSION = { play: 'play', pause: 'pause', previous: 'previoustrack', ne
 const FROM_SESSION = { play: 'play', pause: 'pause', previoustrack: 'previous', nexttrack: 'next', seekto: 'seek' }
 const ORDER = ['play', 'pause', 'previous', 'next', 'seek']
 const MEDIA_EVENTS = ['play', 'pause', 'ended', 'seeked']
+/** Heard too, to learn which element really plays: a rejected play() never fires it. */
+const PLAYING = 'playing'
 
 /** The page's handlers, by MediaSession action. */
 const handlers = new MapOf()
@@ -114,9 +116,13 @@ const read = (prop) => {
 
 const CONTROL = /[\u0000-\u001f\u007f]/g
 const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g
-/** A text with no control character nor lone surrogate, cut to MAX_TEXT units without splitting a pair. */
+/**
+ * A text with no control character nor lone surrogate, cut to MAX_TEXT units without splitting a
+ * pair. Only its first MAX_TEXT + 1 units are looked at (the one after the cut tells whether the
+ * last is half of a pair), so a page's multi-megabyte title costs no more than a short one.
+ */
 const clipText = (s) => {
-  let t = s.replace(CONTROL, ' ').replace(LONE, '�')
+  let t = s.slice(0, MAX_TEXT + 1).replace(CONTROL, ' ').replace(LONE, '\ufffd')
   if (t.length > MAX_TEXT) {
     t = t.slice(0, MAX_TEXT)
     const last = t.charCodeAt(t.length - 1)
@@ -274,9 +280,10 @@ const keyOf = (report) => {
   return quote(rest)
 }
 
-const send = () => {
+/** Sends `report`, built by the caller in this same turn, or a fresh one. */
+const send = (built) => {
   try {
-    const report = build()
+    const report = built ?? build()
     generation += 1
     held = false
     lastKey = keyOf(report)
@@ -299,8 +306,9 @@ const changed = () => {
 const moved = () => {
   try {
     const t = now()
-    if (keyOf(build()) !== lastKey || t - lastSentAt >= POSITION_MS) {
-      send()
+    const report = build()
+    if (keyOf(report) !== lastKey || t - lastSentAt >= POSITION_MS) {
+      send(report)
       return
     }
     if (held) return
@@ -372,11 +380,21 @@ const wrapSetter = (prop, after) => {
   defineProperty(prop.owner, prop.key, { ...prop.d, set })
 }
 
-/** A media event: who played last, and a report. */
+/**
+ * A media event: which element played last, and a report. An element becomes the one played last
+ * when it really plays (`playing`), not when play() is asked (an autoplay the browser refused never
+ * plays); one outside the document is let go once it has ended, since nothing can show it again.
+ */
 const onMediaEvent = (e) => {
   try {
     const target = e.target
-    if (e.type === 'play' && isMedia(target)) lastPlayed = target
+    const type = e.type
+    if (type === PLAYING) {
+      if (!isMedia(target) || target === lastPlayed) return
+      lastPlayed = target
+    } else if (type === 'ended' && target === lastPlayed && !isConnected(target)) {
+      lastPlayed = null
+    }
   } catch {
     // keep reporting
   }
@@ -388,14 +406,12 @@ const onMediaEvent = (e) => {
  * document, so the hook listens to it, once. One in the document is heard there already.
  */
 const follow = (el) => {
-  if (!isMedia(el)) return
-  lastPlayed = el
-  if (isConnected(el) || followed.has(el)) return
+  if (!isMedia(el) || isConnected(el) || followed.has(el)) return
   followed.add(el)
   const own = (fn) => (e) => {
     if (!isConnected(el)) fn(e)
   }
-  for (const type of MEDIA_EVENTS) reflectApply(addListener, el, [type, own(onMediaEvent)])
+  for (const type of [...MEDIA_EVENTS, PLAYING]) reflectApply(addListener, el, [type, own(onMediaEvent)])
   reflectApply(addListener, el, ['timeupdate', own(() => moved())])
 }
 
@@ -434,7 +450,7 @@ try {
   // a media element the page froze: elements in the document are still heard
 }
 
-for (const type of MEDIA_EVENTS) {
+for (const type of [...MEDIA_EVENTS, PLAYING]) {
   try {
     reflectApply(addListener, doc, [type, onMediaEvent, true])
   } catch {
