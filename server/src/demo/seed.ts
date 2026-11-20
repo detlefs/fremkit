@@ -106,10 +106,15 @@ const PAGES: { id: string; name: string; items: (Placement & { widgetId: string 
   },
 ]
 
-/** The bar: a clock and the weather on the left, Claude's limits and the CPU on the right. */
+/**
+ * The bar: a clock, the weather and the music playing on the left, Claude's limits and the CPU on
+ * the right. Fremmusic sits here rather than on a page: both pages are full, and its demo track
+ * plays whatever the browser does.
+ */
 const NAV = [
   { instanceId: 'clock-bar', widgetId: 'clock', slot: 'left' as const },
   { instanceId: 'weather-bar', widgetId: 'weather', slot: 'left' as const },
+  { instanceId: 'fremmusic-bar', widgetId: 'fremmusic', slot: 'left' as const },
   { instanceId: 'claude-usage-bar', widgetId: 'claude-usage', slot: 'right' as const },
   { instanceId: 'cpu-bar', widgetId: 'cpu', slot: 'right' as const },
 ]

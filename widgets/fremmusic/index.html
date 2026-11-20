@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Fremmusic</title>
+<style>
+  html,body{margin:0;height:100%;background:transparent;color:var(--text, #e6e8eb);font-family:var(--font, -apple-system,system-ui,sans-serif);overflow:hidden;
+    -webkit-user-select:none;user-select:none}
+  .stage{position:relative;height:100%;width:100%;box-sizing:border-box;overflow:hidden}
+  svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+  /* One sentence when there is no track to show, in the tile's own colours. */
+  .msg{position:absolute;inset:0;box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:12px;
+    padding:clamp(10px,4vh,24px) clamp(12px,4vw,32px);text-align:center;
+    font-size:calc(clamp(14px,min(7vh,3.2vw),26px) * var(--text-scale, 1));font-weight:600;line-height:1.2;overflow-wrap:anywhere}
+  .msg .glyph{flex:none;width:1.4em;height:1.4em;color:var(--text-muted, #8b93a0)}
+  .stage.track .msg,.stage.loading .msg{display:none}
+
+  /* The track: the cover on the left, the words, the bar and the buttons beside it. */
+  .player{display:none;height:100%;box-sizing:border-box;padding:clamp(8px,4vh,16px);gap:clamp(10px,2vw,20px);align-items:stretch}
+  .stage.track .player{display:flex}
+  .cover{flex:none;position:relative;height:100%;aspect-ratio:1;max-width:38%;align-self:center;box-sizing:border-box;
+    border:0;padding:0;margin:0;border-radius:12px;overflow:hidden;cursor:pointer;background:rgba(255,255,255,.06);color:var(--text-muted, #8b93a0)}
+  .cover img{display:block;width:100%;height:100%;object-fit:cover}
+  .cover img[hidden]{display:none}
+  .cover .note{position:absolute;inset:0;margin:auto;width:42%;height:42%}
+  .cover .note[hidden]{display:none}
+  .cover:active{box-shadow:0 0 0 3px var(--accent, #d9b36a)}
+  .cover:focus-visible{outline:2px solid var(--accent, #d9b36a);outline-offset:2px}
+
+  .side{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:space-between;gap:4px}
+  .words{min-width:0}
+  .title{font-size:calc(clamp(16px,min(10vh,3.4vw),30px) * var(--text-scale, 1));font-weight:700;line-height:1.2;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .by{font-size:calc(clamp(13px,min(7vh,2.4vw),20px) * var(--text-scale, 1));line-height:1.25;color:var(--text-muted, #8b93a0);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .by:empty{display:none}
+
+  /* The progress: elapsed, the bar, the length. The bar's hit area is taller than its line. */
+  .progress{display:flex;align-items:center;gap:10px;font-size:calc(13px * var(--text-scale, 1));font-variant-numeric:tabular-nums;color:var(--text-muted, #8b93a0)}
+  .progress[hidden]{display:none}
+  .bar{flex:1;min-width:0;position:relative;height:32px;display:flex;align-items:center}
+  .bar.seekable{cursor:pointer}
+  .track-line{position:relative;width:100%;height:6px;border-radius:3px;background:rgba(255,255,255,.14);overflow:hidden}
+  .fill{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:3px;background:var(--accent, #d9b36a)}
+
+  .controls{display:flex;align-items:center;gap:clamp(4px,1vw,12px);min-width:0}
+  button.ctl{flex:none;box-sizing:border-box;width:56px;height:56px;border:0;border-radius:50%;padding:0;margin:0;
+    background:transparent;color:var(--text, #e6e8eb);cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+  button.ctl svg{width:26px;height:26px}
+  button.ctl[hidden]{display:none}
+  button.ctl:active{background:rgba(255,255,255,.12)}
+  button.ctl.main{width:60px;height:60px;background:var(--accent, #d9b36a);color:var(--on-accent, #0b0d10)}
+  button.ctl.main svg{width:28px;height:28px;fill:currentColor}
+  button.ctl.main:active{filter:brightness(.85)}
+  button.ctl:focus-visible{outline:2px solid var(--accent, #d9b36a);outline-offset:2px}
+  .host{flex:1;min-width:0;text-align:right;font-size:calc(12px * var(--text-scale, 1));color:var(--text-dim, #6b737c);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+  /* A short tile: the words shrink to one line each, the times go. */
+  @media (max-height:170px){
+    .progress .time{display:none}
+    .by{font-size:calc(13px * var(--text-scale, 1))}
+  }
+  /* A narrow tile: no host, and the cover gives the words more room. */
+  @media (max-width:420px){
+    .host{display:none}
+    .cover{max-width:30%}
+  }
+
+  /* The host says which way round the tile is: on-light means dark text on a light body. */
+  html.on-light body{color:var(--on-surface, #0b0d10)}
+  html.on-light .by,html.on-light .progress,html.on-light .host,html.on-light .msg .glyph{color:var(--on-surface, #0b0d10);opacity:.7}
+  html.on-light .cover{background:rgba(0,0,0,.06);color:var(--on-surface, #0b0d10)}
+  html.on-light .track-line{background:rgba(0,0,0,.14)}
+  html.on-light button.ctl{color:var(--on-surface, #0b0d10)}
+  html.on-light button.ctl:active{background:rgba(0,0,0,.1)}
+  html.on-light button.ctl.main{color:var(--on-accent, #0b0d10)}
+  /* An accent body: the accent fill and button would vanish into it, so they take the text colour. */
+  html.accent-fill .fill{background:var(--on-surface, #0b0d10)}
+  html.accent-fill button.ctl.main{background:var(--on-surface, #0b0d10);color:var(--accent, #d9b36a)}
+  html.accent-fill .cover:active{box-shadow:0 0 0 3px var(--on-surface, #0b0d10)}
+
+  /*
+   * Compact: the cover, the title and the play-pause button, in a row the bar's height. A narrow
+   * slot keeps the cover and the button; the narrowest the cover alone, with the playing state on
+   * it. Only the button takes a touch: a tap anywhere else belongs to the host, which may open the
+   * full widget above the bar.
+   */
+  .mini{display:none}
+  html.compact .stage .player,html.compact .stage .msg{display:none}
+  html.compact body{pointer-events:none}
+  html.compact .mini{display:flex;height:100%;box-sizing:border-box;align-items:center;gap:8px;padding:0 4px;justify-content:center}
+  html.compact.slot-left .mini{justify-content:flex-start}
+  html.compact.slot-right .mini{justify-content:flex-end}
+  .mini .mcover{flex:none;position:relative;height:80%;max-height:64px;aspect-ratio:1;border-radius:8px;overflow:hidden;
+    background:rgba(255,255,255,.08);color:var(--text-muted, #8b93a0)}
+  .mini .mcover img{display:block;width:100%;height:100%;object-fit:cover}
+  .mini .mcover img[hidden],.mini .mcover .note[hidden]{display:none}
+  .mini .mcover .note{position:absolute;inset:0;margin:auto;width:50%;height:50%}
+  /* The playing state on the cover, for when the slot has no room for the button. */
+  .mini .state{position:absolute;right:3px;bottom:3px;width:16px;height:16px;border-radius:50%;
+    background:var(--accent, #d9b36a);color:var(--on-accent, #0b0d10);display:none;align-items:center;justify-content:center}
+  .mini .state svg{width:10px;height:10px;fill:currentColor}
+  .mini .mtitle{min-width:0;flex:0 1 auto;font-size:calc(clamp(12px,22vh,16px) * var(--text-scale, 1));font-weight:600;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mini button.ctl.main{pointer-events:auto;width:56px;height:56px}
+  .mini button.ctl.main svg{width:24px;height:24px}
+  .stage:not(.track) .mini .mtitle,.stage:not(.track) .mini button.ctl,.stage:not(.track) .mini .state{display:none}
+  @media (max-width:179px){html.compact .mini .mtitle{display:none}}
+  @media (max-width:139px){
+    html.compact .mini button.ctl{display:none}
+    html.compact .stage.track .mini .state{display:flex}
+  }
+  /* The bar at its 40 px height: no room for a 56 px button. */
+  @media (max-height:56px){
+    html.compact .mini button.ctl{display:none}
+    html.compact .stage.track .mini .state{display:flex}
+  }
+  html.on-light .mini .mcover{background:rgba(0,0,0,.08);color:var(--on-surface, #0b0d10)}
+  html.accent-fill .mini .state{background:var(--on-surface, #0b0d10);color:var(--accent, #d9b36a)}
+</style></head><body>
+<div id="stage" class="stage loading">
+  <div id="msg" class="msg"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg><span id="line"></span></div>
+
+  <div class="player">
+    <button id="cover" class="cover" type="button">
+      <img id="art" alt="" hidden>
+      <svg id="note" class="note" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+    </button>
+    <div class="side">
+      <div class="words">
+        <div id="title" class="title"></div>
+        <div id="by" class="by"></div>
+      </div>
+      <div id="progress" class="progress" hidden>
+        <span id="elapsed" class="time"></span>
+        <div id="bar" class="bar" role="slider" aria-valuemin="0"><div class="track-line"><i id="fill" class="fill"></i></div></div>
+        <span id="length" class="time"></span>
+      </div>
+      <div class="controls">
+        <button id="previous" class="ctl" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="19 20 9 12 19 4 19 20" fill="currentColor"/><line x1="5" y1="19" x2="5" y2="5"/></svg></button>
+        <button id="toggle" class="ctl main" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><g class="i-play"><polygon points="7 4 20 12 7 20 7 4"/></g><g class="i-pause"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></g></svg></button>
+        <button id="next" class="ctl" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4" fill="currentColor"/><line x1="19" y1="5" x2="19" y2="19"/></svg></button>
+        <div id="host" class="host"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="mini">
+    <div class="mcover">
+      <img id="mart" alt="" hidden>
+      <svg id="mnote" class="note" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+      <i id="mstate" class="state"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="i-play"><polygon points="7 4 20 12 7 20 7 4"/></g><g class="i-pause"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></g></svg></i>
+    </div>
+    <div id="mtitle" class="mtitle"></div>
+    <button id="mtoggle" class="ctl main" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="i-play"><polygon points="7 4 20 12 7 20 7 4"/></g><g class="i-pause"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></g></svg></button>
+  </div>
+</div>
+<style>
+  /* Which of the two glyphs a play-pause face shows: `.pausing` means the button pauses. */
+  .i-pause{display:none}
+  .pausing .i-play{display:none}
+  .pausing .i-pause{display:inline}
+</style>
+<script src="logic.js"></script>
+<script>
+  var L = {
+    nothing: { fr: 'Rien en lecture', en: 'Nothing playing' },
+    unpaired: { fr: 'Installez Fremkit Companion dans Chrome', en: 'Install Fremkit Companion in Chrome' },
+    offline: { fr: 'Navigateur fermé ou extension inactive', en: 'Browser closed or extension inactive' },
+    elsewhere: { fr: 'Fremmusic ne s\'affiche que sur l\'Edge du Mac', en: 'Fremmusic only shows on the Mac\'s Edge' },
+    previous: { fr: 'Morceau précédent', en: 'Previous track' },
+    next: { fr: 'Morceau suivant', en: 'Next track' },
+    play: { fr: 'Lecture', en: 'Play' },
+    pause: { fr: 'Pause', en: 'Pause' },
+    showTab: { fr: 'Afficher l’onglet', en: 'Show the tab' },
+    position: { fr: 'Position dans le morceau', en: 'Position in the track' }
+  }
+
+  var FM = FremkitFremmusic
+  var CHANNEL = 'companion:music'
+  var COVER_CHANNEL = 'companion:music:cover'
+  /** Read only to tell "not installed" from "browser away", as Fremplay does. */
+  var COMPANION_CHANNEL = 'companion'
+
+  Fremkit.whenReady(function () {
+    var $ = function (id) { return document.getElementById(id) }
+    var stage = $('stage')
+    function setText(e, text) { if (e.textContent !== text) e.textContent = text }
+
+    // Not this Mac (a paired iPad): the channels are refused there. One sentence, nothing subscribed.
+    if (!FM.onMac(location)) {
+      stage.className = 'stage elsewhere'
+      var say = function () { setText($('line'), Fremkit.t(L.elsewhere)) }
+      Fremkit.onLocale(say)
+      say()
+      return
+    }
+
+    var music = null, cover = null, companion = null
+
+    function track() { return music && music.track && typeof music.track === 'object' ? music.track : null }
+
+    /** A command for the shown track; a stale one (the track or tab changed) is refused by the server, quietly. */
+    function send(name, extra) {
+      var t = track()
+      if (!t) return
+      var payload = { deviceId: t.deviceId, tabId: t.tabId }
+      if (extra) Object.keys(extra).forEach(function (k) { payload[k] = extra[k] })
+      try {
+        Promise.resolve(Fremkit.sendCommand(CHANNEL, name, payload)).catch(function () {})
+      } catch (e) { /* the host is gone; the next snapshot says so */ }
+    }
+
+    function paintArt(img, note, src) {
+      if (src) {
+        if (img.getAttribute('src') !== src) img.src = src
+      } else if (img.getAttribute('src')) img.removeAttribute('src')
+      img.hidden = !src
+      // An SVG element has no `hidden` property: the attribute itself.
+      if (src) note.setAttribute('hidden', '')
+      else note.removeAttribute('hidden')
+    }
+
+    function paintToggle(btn, which) {
+      btn.hidden = !which
+      btn.classList.toggle('pausing', which === 'pause')
+      if (which) btn.setAttribute('aria-label', Fremkit.t(L[which]))
+    }
+
+    /** The bar and the times, from the track's position now. Run each second and on each snapshot. */
+    function tick() {
+      var t = track()
+      if (!t) return
+      var pos = FM.positionAt(t, Date.now())
+      var dur = typeof t.duration === 'number' && t.duration > 0 ? t.duration : null
+      var shown = pos !== null && dur !== null
+      $('progress').hidden = !shown
+      if (!shown) return
+      $('fill').style.width = (Math.min(1, pos / dur) * 100).toFixed(2) + '%'
+      setText($('elapsed'), FM.formatTime(pos))
+      setText($('length'), FM.formatTime(dur))
+      var bar = $('bar')
+      bar.setAttribute('aria-valuemax', String(Math.round(dur)))
+      bar.setAttribute('aria-valuenow', String(Math.round(pos)))
+      bar.setAttribute('aria-valuetext', FM.formatTime(pos) + ' / ' + FM.formatTime(dur))
+    }
+
+    function render() {
+      var state = FM.stateOf(music, companion)
+      stage.className = 'stage ' + state
+      setText($('line'), state === 'nothing' || state === 'unpaired' || state === 'offline' ? Fremkit.t(L[state]) : '')
+      var t = track()
+      var art = FM.coverOf(t, cover)
+      paintArt($('art'), $('note'), art)
+      paintArt($('mart'), $('mnote'), art)
+      if (!t) return
+      setText($('title'), t.title || t.host || '')
+      setText($('mtitle'), t.title || t.host || '')
+      setText($('by'), [t.artist, t.album].filter(function (s) { return typeof s === 'string' && s }).join(' — '))
+      setText($('host'), t.host || '')
+      $('cover').setAttribute('aria-label', Fremkit.t(L.showTab))
+      $('bar').setAttribute('aria-label', Fremkit.t(L.position))
+
+      var buttons = FM.visibleButtons(t.actions, t.playing === true)
+      $('previous').hidden = buttons.indexOf('previous') < 0
+      $('next').hidden = buttons.indexOf('next') < 0
+      $('previous').setAttribute('aria-label', Fremkit.t(L.previous))
+      $('next').setAttribute('aria-label', Fremkit.t(L.next))
+      var which = buttons.indexOf('pause') >= 0 ? 'pause' : buttons.indexOf('play') >= 0 ? 'play' : null
+      paintToggle($('toggle'), which)
+      paintToggle($('mtoggle'), which)
+      $('mstate').classList.toggle('pausing', t.playing !== true)
+      $('bar').classList.toggle('seekable', FM.seekTo(t, 0) !== null)
+      tick()
+    }
+
+    $('cover').addEventListener('click', function () { send('focus') })
+    $('previous').addEventListener('click', function () { send('previous') })
+    $('next').addEventListener('click', function () { send('next') })
+    function toggle() {
+      var t = track()
+      if (!t) return
+      var buttons = FM.visibleButtons(t.actions, t.playing === true)
+      send(buttons.indexOf('pause') >= 0 ? 'pause' : 'play')
+    }
+    $('toggle').addEventListener('click', toggle)
+    $('mtoggle').addEventListener('click', toggle)
+    $('bar').addEventListener('click', function (ev) {
+      var t = track()
+      var rect = this.getBoundingClientRect()
+      if (!t || !(rect.width > 0)) return
+      var position = FM.seekTo(t, (ev.clientX - rect.left) / rect.width)
+      if (position === null) return
+      send('seek', { position: position })
+      // Moves the bar at once; the tab's next report puts it where the page really is.
+      music = { linked: music.linked, track: Object.assign({}, t, { position: position, readAt: Date.now() }) }
+      tick()
+    })
+
+    setInterval(tick, 1000)
+    Fremkit.onLocale(render)
+    Fremkit.subscribe(CHANNEL, function (s) { music = s && typeof s === 'object' ? s : null; render() })
+    Fremkit.subscribe(COVER_CHANNEL, function (s) { cover = s && typeof s === 'object' ? s : null; render() })
+    Fremkit.subscribe(COMPANION_CHANNEL, function (s) { companion = s && typeof s === 'object' ? s : null; render() })
+    render()
+  })
+</script>
+</body></html>

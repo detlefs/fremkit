@@ -82,6 +82,14 @@ const { ConfigSchema } = await import('../src/config/schema.js')
 const { errorCode } = await import('../src/providers/registry.js')
 
 const WIDGETS = resolve(import.meta.dirname, '..', '..', 'widgets')
+const { COMPANION_CHANNEL } = await import('../src/companion/provider.js')
+const { COMPANION_MUSIC_CHANNEL, COMPANION_MUSIC_COVER_CHANNEL } = await import('../src/companion/music.js')
+/**
+ * Channels `createCompanion` registers in every mode, the demo included, rather than
+ * `createDemoProviders`: the music ones act out a demo track there (`createMusicProvider({ demo })`),
+ * and `companion` says no extension is paired.
+ */
+const COMPANION_SERVED: readonly string[] = [COMPANION_CHANNEL, COMPANION_MUSIC_CHANNEL, COMPANION_MUSIC_COVER_CHANNEL]
 let dir: string
 let app: FastifyInstance | undefined
 
@@ -197,7 +205,7 @@ describe('demo mode', () => {
   it('publishes on every channel a built-in widget subscribes to, without an error', async () => {
     const config = ConfigSchema.parse(demoConfig())
     const providers = createDemoProviders({ config: () => config })
-    const channels = new Set(providers.map((p) => p.channel))
+    const channels = new Set([...providers.map((p) => p.channel), ...COMPANION_SERVED])
     const { readdir } = await import('node:fs/promises')
     for (const id of await widgetFolders(readdir)) {
       const manifest = JSON.parse(await readFile(join(WIDGETS, id, 'manifest.json'), 'utf8')) as { subscriptions?: string[]; commands?: string[] }

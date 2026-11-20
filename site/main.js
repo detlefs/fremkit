@@ -104,6 +104,7 @@
     ['cpu', 'CPU', 'CPU', 'Charge CPU et température', 'CPU load and temperature', 'system'],
     ['disk', 'Disques', 'Disks', 'Une ligne par disque, comptée comme dans le Finder', 'One row per disk, counted like the Finder', 'system'],
     ['disk-map', 'Carte du disque', 'Disk map', 'Ce qui remplit le disque, en anneaux. Touchez pour descendre, rien n’est jamais supprimé', 'What fills the disk, as rings. Tap to drill in, nothing is ever deleted', 'system'],
+    ['fremmusic', 'Fremmusic', 'Fremmusic', 'La musique d’un onglet de Chrome, avec ses commandes', 'The music of a Chrome tab, with its controls', 'media'],
     ['fremplay', 'Fremplay', 'Fremplay', 'La vidéo d’un onglet de Chrome, avec ses commandes', 'The video of a Chrome tab, with its controls', 'media'],
     ['gif-board', 'GIFs', 'GIFs', 'Vos GIF préférés, par groupes : touchez-en un pour le copier, puis ⌘V l’envoie animé dans Teams ou Slack', 'Your favourite GIFs, in groups: touch one to copy it, then ⌘V sends it animated in Teams or Slack', 'productivity'],
     ['memory', 'Mémoire', 'Memory', 'Utilisation mémoire', 'Memory usage', 'system'],
