@@ -39,7 +39,7 @@ The name is the Fremen survival kit from *Dune*.
   *from the registry*, meeting controls, CleanShot X actions, Azure DevOps builds, GitHub
   notifications and Actions, a Bambu Lab printer, Homey devices and flows, a Synology NAS, Codex
   sessions and limits, Docker containers, an Elgato Key Light.
-  Twenty-four ship with Fremkit; the rest are one press away in the admin.
+  Twenty-five ship with Fremkit; the rest are one press away in the admin.
 - **An iPad app**, [on the App Store](https://apps.apple.com/app/id6824504862), that shows a screen
   of the dashboard from your Mac over the local network, paired by QR code and revocable from the
   admin. See [docs/devices.md](docs/devices.md).

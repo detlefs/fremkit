@@ -257,17 +257,17 @@ beside the ring; a narrower one, and the compact rendering (2 cells), show the r
 ## fremmusic
 
 *Fremmusic* — what a music tab in Chrome is playing, followed by the Fremkit Companion extension.
+It reads the page's media session, or failing that its playing audio or video element.
 It shows the cover, the title, the artist and album, a progress bar and the site's host.
-Previous, play or pause and next show when the site supports them; a tap on the bar seeks when the
-site allows it.
+Previous, play or pause and next show when the site supports them.
+The progress bar shows when the position and the duration are known, and a tap on it seeks when the site allows it.
 A tap on the cover brings the tab forward in Chrome.
-In the bar it shows the cover, the title and play or pause.
+In the bar it shows the cover, the title and the play or pause button; on the thinnest bar, only the play or pause state on the cover.
 Until a track shows, the tile says what is missing: the extension, the browser, or something playing.
 
 Minimum size 8 × 4, default 16 × 5. No settings.
 
-How a tab gets there, and what leaves the browser, is in
-[docs/companion.md](companion.md#fremmusic-the-music-of-a-tab).
+How a tab gets there, and what leaves the browser, is in [docs/companion.md](companion.md#fremmusic-the-music-of-a-tab).
 
 ## fremplay
 
