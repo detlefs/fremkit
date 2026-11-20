@@ -16,8 +16,9 @@
 //
 // State: `chrome.storage.local.fremmusic = { on?, hosts }` (absent `on` = on; the options page and
 // the popup edit the hosts), `chrome.storage.session.fremmusicTabs = { [tabId]: { manual, incognito,
-// startedAt, track, frameId, documentId } }` (a restarted worker keeps its tabs; `documentId` is
-// the top frame's document a manual send follows), `chrome.storage.session.fremmusicExpect` (an
+// startedAt, track, frameId, documentId, frames } }` (a restarted worker keeps its tabs; `documentId`
+// is the top frame's document; `frames` holds each frame's track, oldest report first, and `track`
+// and `frameId` are the one shown: the last playing, else the last), `chrome.storage.session.fremmusicExpect` (an
 // *Always show this site* announced before Chrome's prompt) and
 // `chrome.storage.session.fremmusicSupport` for the popup. Nothing is sent unless this socket's
 // `ready` said `modules.fremmusic`.
@@ -33,6 +34,8 @@ const RELAY_JS = 'fremmusic/relay.js'
 const HOOK_JS = 'fremmusic/hook.js'
 /** A change of the position alone goes out at most this often. */
 const POSITION_MS = 1_000
+/** The frames of one tab whose tracks are kept: a page with more players than that is not a music page. */
+const MAX_FRAMES = 8
 /** Keeps the worker, and so the socket, alive while a followed tab has a track; also the cue to reconnect. */
 const PING_MS = 20_000
 /** How long an *Always show this site* the popup announced (`expectGrant`) may wait for Chrome's prompt. */
@@ -70,6 +73,12 @@ function cleanHosts(list) {
   return out
 }
 
+/** The frame a tab shows, of `{ frameId, track }` oldest first: the last one playing, else the last; null for none. */
+function shownFrame(frames) {
+  for (let i = frames.length - 1; i >= 0; i--) if (frames[i].track.playing) return frames[i]
+  return frames.length > 0 ? frames[frames.length - 1] : null
+}
+
 /** The wire track without what moves on its own while playing. */
 const withoutPosition = (t) => (t ? { ...t, position: null, readAt: 0 } : t)
 
@@ -94,7 +103,7 @@ export function createFremmusic({
   let hosts = []
   /** The listed hosts' origins the user granted, refreshed when a permission comes or goes. */
   let granted = []
-  /** tabId (as a string key) → `{ manual, incognito, startedAt, track, frameId, documentId }`. */
+  /** tabId (as a string key) → `{ manual, incognito, startedAt, track, frameId, documentId, frames }`. */
   let tabs = {}
   /** Whether this socket's `ready` said `modules.fremmusic`: false from a close until the next ready. */
   let support = false
@@ -370,15 +379,30 @@ export function createFremmusic({
   function restoredTabs(saved) {
     const out = {}
     if (!saved || typeof saved !== 'object') return out
+    const trackOf = (t) => (t && typeof t === 'object' ? normalizeTrack(t, t.host) : null)
     for (const [key, e] of Object.entries(saved)) {
       if (!validId(Number(key)) || String(Number(key)) !== key || !e || typeof e !== 'object' || e.incognito !== false) continue
+      const frameId = validId(e.frameId) ? e.frameId : 0
+      let frames = []
+      if (Array.isArray(e.frames)) {
+        for (const f of e.frames) {
+          const track = validId(f?.frameId) ? trackOf(f.track) : null
+          if (track && !frames.some((g) => g.frameId === f.frameId)) frames.push({ frameId: f.frameId, track })
+        }
+        frames = frames.slice(-MAX_FRAMES)
+      } else {
+        const track = trackOf(e.track)
+        if (track) frames = [{ frameId, track }]
+      }
+      const shown = shownFrame(frames)
       out[key] = {
         manual: e.manual === true,
         incognito: false,
         startedAt: typeof e.startedAt === 'number' && Number.isFinite(e.startedAt) && e.startedAt >= 0 ? e.startedAt : now(),
-        track: e.track && typeof e.track === 'object' ? normalizeTrack(e.track, e.track.host) : null,
-        frameId: validId(e.frameId) ? e.frameId : 0,
+        track: shown?.track ?? null,
+        frameId: shown?.frameId ?? frameId,
         documentId: docId(e.documentId),
+        frames,
       }
     }
     return out
@@ -470,7 +494,7 @@ export function createFremmusic({
       const fresh = !tabs[key]
       // Followed before the scripts run, so their first report is taken. The document is the one a
       // manual send follows: it is dropped once that document no longer runs the relay.
-      if (fresh) tabs[key] = { manual: !listed(tab.url), incognito: false, startedAt: now(), track: null, frameId: 0, documentId }
+      if (fresh) tabs[key] = { manual: !listed(tab.url), incognito: false, startedAt: now(), track: null, frameId: 0, documentId, frames: [] }
       else if (documentId) tabs[key].documentId = documentId
       try {
         await inject(tabId)
@@ -550,7 +574,7 @@ export function createFremmusic({
       if (on) publish()
     },
 
-    /** `music.command`: only for a tab this install follows, in the frame that last reported. */
+    /** `music.command`: only for a tab this install follows, in the frame whose track it shows. */
     async onServer(msg) {
       await loaded
       if (!on || msg?.type !== 'music.command' || !validId(msg.tabId)) return
@@ -597,14 +621,22 @@ export function createFremmusic({
       const byHand = entry?.manual === true && sender.frameId === 0
       if (!byHand && !(listed(tab.url) && listed(frameUrl))) return
       const track = normalizeTrack(msg, hostOfUrl(frameUrl) ?? '')
+      // Each frame keeps its own track: a frame's report never hides another frame's playing one.
+      // A new top document (a listed tab reloaded) took the old one's frames with it.
+      const newDocument = sender.frameId === 0 && documentId && entry?.documentId && documentId !== entry.documentId
+      let frames = entry && !newDocument ? entry.frames.filter((f) => f.frameId !== sender.frameId) : []
+      if (track) frames.push({ frameId: sender.frameId, track })
+      frames = frames.slice(-MAX_FRAMES)
+      const shown = shownFrame(frames)
       const prev = entry?.track ? { playing: entry.track.playing, startedAt: entry.startedAt } : null
       tabs[key] = {
         manual: entry?.manual === true,
         incognito: false,
-        startedAt: track ? startedAtAfter(prev, track, now()) : (entry?.startedAt ?? now()),
-        track,
-        frameId: sender.frameId,
+        startedAt: shown ? startedAtAfter(prev, shown.track, now()) : (entry?.startedAt ?? now()),
+        track: shown?.track ?? null,
+        frameId: shown?.frameId ?? sender.frameId,
         documentId: documentId ?? entry?.documentId,
+        frames,
       }
       save()
       refresh({ event: true })

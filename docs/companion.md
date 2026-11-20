@@ -206,6 +206,7 @@ It reads nothing else, and an incognito tab is not looked at.
 - From then on, any tab on that host that has media is followed with no click, across reloads and browser restarts.
 - Its frames from the same host are followed too.
   A player embedded from another site is not.
+  With several frames that have a track, the tab shows the last one heard from that plays, else the last one heard from.
 - If Chrome's prompt closes the popup, the extension still lists the site when you allow it within a minute.
 - The button is not shown for a site already listed, or for one that cannot be listed (see below).
 

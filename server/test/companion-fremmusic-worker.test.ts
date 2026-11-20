@@ -565,6 +565,68 @@ describe('companion/fremmusic.js', () => {
     ])
   })
 
+  describe('frames of one listed tab', () => {
+    const frame = (frameId: number) => sender({ frameId, documentId: `FRAME${frameId}` })
+
+    it("keeps each frame's track: a paused frame's report does not hide another frame's playing one", async () => {
+      const f = await makeFremmusic()
+      f.greet()
+      await f.music.onPageEvent(report({ title: 'Playing' }), frame(3))
+      await f.music.onPageEvent(report({ title: 'Paused', playing: false }), frame(5))
+      expect(f.states().at(-1)!.track).toMatchObject({ tabId: 7, title: 'Playing', playing: true })
+      // The command goes to the frame shown.
+      await f.music.onServer({ type: 'music.command', tabId: 7, action: 'pause' })
+      expect(f.api.tabs.sendMessage).toHaveBeenLastCalledWith(7, { type: 'fremmusic.command', action: 'pause' }, { frameId: 3 })
+    })
+
+    it("does not let a frame's empty report hide another frame's track", async () => {
+      const f = await makeFremmusic()
+      f.greet()
+      await f.music.onPageEvent(report({ title: 'Playing' }), frame(3))
+      await f.music.onPageEvent({ type: 'music.event', kind: 'media', playing: false, actions: [] }, frame(0))
+      expect(f.states().at(-1)!.track).toMatchObject({ title: 'Playing' })
+      expect(f.music.active()).toBe(true)
+      // The frame itself clearing its track lets the tab go.
+      await f.music.onPageEvent({ type: 'music.event', kind: 'media', playing: false, actions: [] }, frame(3))
+      expect(f.states().at(-1)!.track).toBeNull()
+    })
+
+    it('shows the most recent report when none plays, and the playing one as soon as one does', async () => {
+      const f = await makeFremmusic()
+      f.greet()
+      await f.music.onPageEvent(report({ title: 'Three', playing: false }), frame(3))
+      await f.music.onPageEvent(report({ title: 'Five', playing: false }), frame(5))
+      expect(f.states().at(-1)!.track).toMatchObject({ title: 'Five' })
+      await f.music.onPageEvent(report({ title: 'Three', playing: true }), frame(3))
+      expect(f.states().at(-1)!.track).toMatchObject({ title: 'Three', playing: true })
+      expect(f.store.session.fremmusicTabs['7']).toMatchObject({ frameId: 3 })
+    })
+
+    it("forgets the old page's frames when the top frame reports from a new document", async () => {
+      const f = await makeFremmusic()
+      f.greet()
+      await f.music.onPageEvent(report({ title: 'Top' }), sender())
+      await f.music.onPageEvent(report({ title: 'Embedded' }), frame(3))
+      // The tab reloads: the new top document has nothing yet.
+      await f.music.onPageEvent({ type: 'music.event', kind: 'media', playing: false, actions: [] }, sender({ documentId: 'DOC2' }))
+      expect(f.states().at(-1)!.track).toBeNull()
+      expect(f.store.session.fremmusicTabs['7'].frames).toEqual([])
+    })
+
+    it('keeps the frames across a worker restart', async () => {
+      const f = await makeFremmusic()
+      await f.music.onPageEvent(report({ title: 'Playing' }), frame(3))
+      await f.music.onPageEvent(report({ title: 'Paused', playing: false }), frame(5))
+      const sent: Array<{ type: string; track?: unknown }> = []
+      const again = createFremmusic({ send: (m: { type: string }) => (sent.push(m), true), wantSocket: vi.fn(), api: f.api, now: () => 200_000, every: () => 1, stopEvery: () => undefined, fremplayTabId: () => null })
+      await again.onServer({ type: 'none' })
+      await again.onPageEvent({ type: 'music.event', kind: 'media', playing: false, actions: [] }, frame(5))
+      again.onReady({ type: 'ready', protocol: 2, modules: { fremmusic: true } })
+      await f.flush()
+      expect(sent.at(-1)).toMatchObject({ type: 'music.state', track: { tabId: 7, title: 'Playing' } })
+    })
+  })
+
   it('focuses the tab and its window on focus', async () => {
     const f = await makeFremmusic({ open: [{ id: 7, url: MUSIC, windowId: 4 }] })
     await f.music.onPageEvent(report(), sender())
