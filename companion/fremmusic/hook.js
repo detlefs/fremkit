@@ -17,56 +17,86 @@
 // own controls do.
 
 ;(() => {
-const session = navigator.mediaSession
-if (!session || typeof session !== 'object') return
+// Everything the hook calls later, taken now, before the page can replace it, and before the flag
+// below: a throw here leaves the page unflagged and unhooked, and never reaches its onerror.
+let take
+try {
+  const doc = document
+  const session = navigator.mediaSession
+  if (!session || typeof session !== 'object') return
+  const Media = typeof HTMLMediaElement === 'function' ? HTMLMediaElement : null
+  take = {
+    session,
+    proto: Object.getPrototypeOf(session),
+    doc,
+    dispatch: EventTarget.prototype.dispatchEvent,
+    addListener: EventTarget.prototype.addEventListener,
+    Custom: CustomEvent,
+    query: doc.querySelectorAll.bind(doc),
+    now: Date.now,
+    later: setTimeout,
+    reflectApply: Reflect.apply,
+    fnToString: Function.prototype.toString,
+    gopd: Object.getOwnPropertyDescriptor,
+    defineProperty: Object.defineProperty,
+    getProto: Object.getPrototypeOf,
+    quote: JSON.stringify,
+    parse: JSON.parse,
+    hasOwn: Object.prototype.hasOwnProperty,
+    isFiniteNumber: Number.isFinite,
+    mediaProto: Media ? Media.prototype : null,
+    WeakSetOf: WeakSet,
+    MapOf: Map,
+  }
+} catch {
+  return
+}
+const {
+  session, proto, doc, dispatch, addListener, Custom, query, now, later, reflectApply, fnToString, gopd, defineProperty, getProto,
+  quote, parse, hasOwn, isFiniteNumber, mediaProto, WeakSetOf, MapOf,
+} = take
 
 // Once per page, whichever extension run injects it: a manual send and then the host listed, or an
 // extension update, inject it again over a hook that still runs, and a second set of wrappers would
 // report every change twice.
 const FLAG = Symbol.for('fremkit.fremmusic')
 try {
-  if (Object.getOwnPropertyDescriptor(session, FLAG)) return
-  Object.defineProperty(session, FLAG, { value: true, configurable: true, enumerable: false, writable: false })
+  if (gopd(session, FLAG)) return
+  defineProperty(session, FLAG, { value: true, configurable: true, enumerable: false, writable: false })
 } catch {
   return
 }
 
 const EVENT = '__fremkit_fremmusic__'
 const CMD = '__fremkit_fremmusic_cmd__'
-/** A report that changes only the position goes out at most this often while playing. */
+/** A report that changes only the position goes out at most this often. */
 const POSITION_MS = 1000
+/**
+ * Bounds, so that a report's JSON stays under the relay's 64 000 characters by construction:
+ * three texts of at most 1 024 units, none escaped to more than twice its length (no control
+ * character, no lone surrogate), and an artwork of at most 48 000 characters, escaped or not
+ * (lib/music.js MAX_DATA_ARTWORK).
+ */
+const MAX_TEXT = 1024
+const MAX_ARTWORK = 48000
 
 /** The Edge's actions and the MediaSession's. */
 const TO_SESSION = { play: 'play', pause: 'pause', previous: 'previoustrack', next: 'nexttrack', seek: 'seekto' }
 const FROM_SESSION = { play: 'play', pause: 'pause', previoustrack: 'previous', nexttrack: 'next', seekto: 'seek' }
 const ORDER = ['play', 'pause', 'previous', 'next', 'seek']
-
-// Taken now, before the page can replace them.
-const doc = document
-const dispatch = EventTarget.prototype.dispatchEvent
-const Custom = CustomEvent
-const listen = doc.addEventListener.bind(doc)
-const query = doc.querySelectorAll.bind(doc)
-const now = Date.now
-const later = setTimeout
-const reflectApply = Reflect.apply
-const fnToString = Function.prototype.toString
-const gopd = Object.getOwnPropertyDescriptor
-const quote = JSON.stringify
-const parse = JSON.parse
-const hasOwn = Object.prototype.hasOwnProperty
-const isFiniteNumber = Number.isFinite
-const proto = Object.getPrototypeOf(session)
+const MEDIA_EVENTS = ['play', 'pause', 'ended', 'seeked']
 
 /** The page's handlers, by MediaSession action. */
-const handlers = new Map()
+const handlers = new MapOf()
 /** The page's last setPositionState, and when it set it. */
 let positionState = null
 /** The media element that played last. */
 let lastPlayed = null
+/** Elements outside the document the hook listens to, once each. */
+const followed = new WeakSetOf()
 
 const accessor = (key) => {
-  for (let at = proto; at !== null; at = Object.getPrototypeOf(at)) {
+  for (let at = proto; at !== null; at = getProto(at)) {
     const d = gopd(at, key)
     if (d) return { owner: at, key, d }
   }
@@ -82,16 +112,29 @@ const read = (prop) => {
   }
 }
 
+const CONTROL = /[\u0000-\u001f\u007f]/g
+const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g
+/** A text with no control character nor lone surrogate, cut to MAX_TEXT units without splitting a pair. */
+const clipText = (s) => {
+  let t = s.replace(CONTROL, ' ').replace(LONE, '�')
+  if (t.length > MAX_TEXT) {
+    t = t.slice(0, MAX_TEXT)
+    const last = t.charCodeAt(t.length - 1)
+    if (last >= 0xd800 && last <= 0xdbff) t = t.slice(0, -1)
+  }
+  return t
+}
+
 const textOf = (o, key) => {
   try {
     const v = o[key]
-    return typeof v === 'string' ? v : undefined
+    return typeof v === 'string' ? clipText(v) : undefined
   } catch {
     return undefined
   }
 }
 
-/** The largest declared side of an artwork's `sizes` ("96x96 128x128"); 0 when it declares none. */
+/** The largest declared area of an artwork's `sizes` ("96x96 128x128"); 0 when it declares none. */
 const sideOf = (sizes) => {
   if (typeof sizes !== 'string') return 0
   let best = 0
@@ -102,7 +145,7 @@ const sideOf = (sizes) => {
   return best
 }
 
-/** The artwork's largest entry by `sizes`, else its last; its src, or null. */
+/** The artwork's largest entry by `sizes`, else its last; its src, or null (null too when too long). */
 const artworkOf = (metadata) => {
   try {
     const list = metadata.artwork
@@ -118,12 +161,28 @@ const artworkOf = (metadata) => {
     }
     if (!pick) pick = list[list.length - 1]
     const src = pick && pick.src
-    return typeof src === 'string' && src !== '' ? src : null
+    if (typeof src !== 'string' || src === '' || src.length > MAX_ARTWORK) return null
+    return quote(src).length <= MAX_ARTWORK + 2 ? src : null
   } catch {
     return null
   }
 }
 
+const isMedia = (el) => {
+  try {
+    const tag = el && el.tagName
+    return tag === 'AUDIO' || tag === 'VIDEO'
+  } catch {
+    return false
+  }
+}
+const isConnected = (el) => {
+  try {
+    return el.isConnected === true
+  } catch {
+    return false
+  }
+}
 /** The page's audio and video elements in the document. */
 const elements = () => {
   try {
@@ -139,12 +198,17 @@ const isPlaying = (el) => {
     return false
   }
 }
-/** The element playing now, else the one played last, else the first one; null without any. */
+/**
+ * The element the Edge drives: one playing in the document, else the one played last while it plays
+ * or is still in the document, else the first in the document, else the one played last (an
+ * `new Audio()` the page never added); null without any.
+ */
 const currentElement = () => {
   const list = elements()
   for (let i = 0; i < list.length; i++) if (isPlaying(list[i])) return list[i]
-  if (lastPlayed) return lastPlayed
-  return list.length > 0 ? list[0] : null
+  if (lastPlayed && (isPlaying(lastPlayed) || isConnected(lastPlayed))) return lastPlayed
+  if (list.length > 0) return list[0]
+  return lastPlayed
 }
 
 const finite = (n) => (typeof n === 'number' && isFiniteNumber(n) ? n : undefined)
@@ -168,19 +232,19 @@ const build = () => {
     if (duration !== undefined) report.duration = duration
     if (rate !== undefined) report.rate = rate
     report.readAt = at
-  } else if (el) {
-    try {
-      const position = finite(el.currentTime)
-      const duration = finite(el.duration)
-      const rate = finite(el.playbackRate)
-      if (position !== undefined) report.position = position
-      if (duration !== undefined) report.duration = duration
-      if (rate !== undefined) report.rate = rate
-    } catch {
-      // an element that cannot be read: no position
-    }
-    report.readAt = now()
   } else {
+    if (el) {
+      try {
+        const position = finite(el.currentTime)
+        const duration = finite(el.duration)
+        const rate = finite(el.playbackRate)
+        if (position !== undefined) report.position = position
+        if (duration !== undefined) report.duration = duration
+        if (rate !== undefined) report.rate = rate
+      } catch {
+        // an element that cannot be read: no position
+      }
+    }
     report.readAt = now()
   }
   const actions = []
@@ -201,13 +265,21 @@ const hasMedia = () => {
 /** What the last report said, but for the position and when it was read. */
 let lastKey = null
 let lastSentAt = -Infinity
+/** Counts the reports sent: a held position report whose number has passed is not sent. */
+let generation = 0
 let held = false
+
+const keyOf = (report) => {
+  const { position, readAt, ...rest } = report
+  return quote(rest)
+}
 
 const send = () => {
   try {
     const report = build()
-    const { position, readAt, ...rest } = report
-    lastKey = quote(rest)
+    generation += 1
+    held = false
+    lastKey = keyOf(report)
     lastSentAt = now()
     reflectApply(dispatch, doc, [new Custom(EVENT, { __proto__: null, detail: quote(report) })])
   } catch {
@@ -221,22 +293,21 @@ const changed = () => {
 }
 
 /**
- * The page said where it is. Told at once when that changes more than the position, or while
- * paused; otherwise at most once a second, the latest at the end of the second.
+ * The position moved. Told at once when something else changed too; otherwise at most once a
+ * second, the latest at the end of the second, unless another report went out meanwhile.
  */
 const moved = () => {
   try {
-    const report = build()
-    const { position, readAt, ...rest } = report
     const t = now()
-    if (!report.playing || quote(rest) !== lastKey || t - lastSentAt >= POSITION_MS) {
+    if (keyOf(build()) !== lastKey || t - lastSentAt >= POSITION_MS) {
       send()
       return
     }
     if (held) return
     held = true
+    const mine = generation
     later(() => {
-      held = false
+      if (generation !== mine) return
       send()
     }, POSITION_MS - (t - lastSentAt))
   } catch {
@@ -244,14 +315,17 @@ const moved = () => {
   }
 }
 
-/** Keeps a wrapper looking like the method it wraps. */
+/** Keeps a wrapper looking like the method it wraps: name, length and source text. */
 const disguise = (wrapper, original) => {
   try {
-    Object.defineProperty(wrapper, 'name', { value: original.name, configurable: true })
-    Object.defineProperty(wrapper, 'toString', {
-      value: function toString() {
-        return reflectApply(fnToString, original, [])
-      },
+    defineProperty(wrapper, 'name', { value: original.name, configurable: true })
+    defineProperty(wrapper, 'length', { value: original.length, configurable: true })
+    defineProperty(wrapper, 'toString', {
+      value: {
+        toString() {
+          return reflectApply(fnToString, original, [])
+        },
+      }.toString,
       configurable: true,
       writable: true,
       enumerable: false,
@@ -262,23 +336,21 @@ const disguise = (wrapper, original) => {
   return wrapper
 }
 
-const wrapMethod = (name, after) => {
-  const original = proto[name]
+const wrapMethod = (owner, name, after) => {
+  const original = owner[name]
   if (typeof original !== 'function') return
   const wrapper = {
     [name](...args) {
       const result = reflectApply(original, this, args)
-      if (this === session) {
-        try {
-          after(args)
-        } catch {
-          // the page's call already ran
-        }
+      try {
+        after(this, args)
+      } catch {
+        // the page's call already ran
       }
       return result
     },
   }[name]
-  proto[name] = disguise(wrapper, original)
+  owner[name] = disguise(wrapper, original)
 }
 
 const wrapSetter = (prop, after) => {
@@ -297,18 +369,47 @@ const wrapSetter = (prop, after) => {
     },
   }
   const set = disguise(gopd(wrapper, prop.key).set, original)
-  Object.defineProperty(prop.owner, prop.key, { ...prop.d, set })
+  defineProperty(prop.owner, prop.key, { ...prop.d, set })
+}
+
+/** A media event: who played last, and a report. */
+const onMediaEvent = (e) => {
+  try {
+    const target = e.target
+    if (e.type === 'play' && isMedia(target)) lastPlayed = target
+  } catch {
+    // keep reporting
+  }
+  changed()
+}
+
+/**
+ * An element the page plays outside the document (`new Audio()`): its events never reach the
+ * document, so the hook listens to it, once. One in the document is heard there already.
+ */
+const follow = (el) => {
+  if (!isMedia(el)) return
+  lastPlayed = el
+  if (isConnected(el) || followed.has(el)) return
+  followed.add(el)
+  const own = (fn) => (e) => {
+    if (!isConnected(el)) fn(e)
+  }
+  for (const type of MEDIA_EVENTS) reflectApply(addListener, el, [type, own(onMediaEvent)])
+  reflectApply(addListener, el, ['timeupdate', own(() => moved())])
 }
 
 try {
-  wrapMethod('setActionHandler', (args) => {
+  wrapMethod(proto, 'setActionHandler', (self, args) => {
+    if (self !== session) return
     const action = args[0]
     if (typeof action !== 'string') return
     if (typeof args[1] === 'function') handlers.set(action, args[1])
     else handlers.delete(action)
     if (hasOwn.call(FROM_SESSION, action)) changed()
   })
-  wrapMethod('setPositionState', (args) => {
+  wrapMethod(proto, 'setPositionState', (self, args) => {
+    if (self !== session) return
     const s = args[0]
     if (s === undefined || s === null) {
       positionState = null
@@ -327,22 +428,15 @@ try {
 } catch {
   // a session the page froze: no hook rather than a broken page
 }
+try {
+  if (mediaProto) wrapMethod(mediaProto, 'play', (self) => follow(self))
+} catch {
+  // a media element the page froze: elements in the document are still heard
+}
 
-for (const type of ['play', 'pause', 'ended', 'seeked']) {
+for (const type of MEDIA_EVENTS) {
   try {
-    listen(
-      type,
-      (e) => {
-        try {
-          const target = e.target
-          if (type === 'play' && target) lastPlayed = target
-        } catch {
-          // keep reporting
-        }
-        changed()
-      },
-      true,
-    )
+    reflectApply(addListener, doc, [type, onMediaEvent, true])
   } catch {
     // no such event here
   }
@@ -366,25 +460,36 @@ const run = (action, position) => {
   else el.currentTime = position
 }
 
-listen(CMD, (e) => {
-  try {
-    const raw = e.detail
-    if (typeof raw !== 'string' || raw.length > 256) return
-    const data = parse(raw)
-    if (data === null || typeof data !== 'object') return
-    const action = data.action
-    if (typeof action !== 'string' || !hasOwn.call(TO_SESSION, action)) return
-    let position
-    if (action === 'seek') {
-      position = data.position
-      if (typeof position !== 'number' || !isFiniteNumber(position) || position < 0) return
-    }
-    run(action, position)
-  } catch {
-    // a handler of the page's that threw: its own business
-  }
-})
+try {
+  reflectApply(addListener, doc, [
+    CMD,
+    (e) => {
+      try {
+        const raw = e.detail
+        if (typeof raw !== 'string' || raw.length > 256) return
+        const data = parse(raw)
+        if (data === null || typeof data !== 'object') return
+        const action = data.action
+        if (typeof action !== 'string' || !hasOwn.call(TO_SESSION, action)) return
+        let position
+        if (action === 'seek') {
+          position = data.position
+          if (typeof position !== 'number' || !isFiniteNumber(position) || position < 0) return
+        }
+        run(action, position)
+      } catch {
+        // a handler of the page's that threw: its own business
+      }
+    },
+  ])
+} catch {
+  // no commands, reports still go out
+}
 
 // A page already playing when the hook arrives (a manual send) has set its metadata already.
-if (hasMedia()) send()
+try {
+  if (hasMedia()) send()
+} catch {
+  // nothing to tell
+}
 })()

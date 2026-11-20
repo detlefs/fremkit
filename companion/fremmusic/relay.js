@@ -27,7 +27,10 @@
   const CMD = '__fremkit_fremmusic_cmd__'
   /** Four a second. */
   const SPACING_MS = 250
-  /** Above a page's own data: artwork (48 000 characters, lib/music.js) and the text around it. */
+  /**
+   * Above what the hook can send (fremmusic/hook.js bounds its report under it by construction): a
+   * longer detail is forged, and dropped whole.
+   */
   const MAX_DETAIL = 64000
   const MAX_TEXT = 1024
   const MAX_ARTWORK = 48000
@@ -71,12 +74,19 @@
 
   const number = (n) => typeof n === 'number' && Number.isFinite(n)
 
+  /** `s` cut to MAX_TEXT UTF-16 units, never ending on half of a surrogate pair. */
+  const clip = (s) => {
+    const cut = s.slice(0, MAX_TEXT)
+    const last = cut.charCodeAt(cut.length - 1)
+    return cut.length === MAX_TEXT && last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut
+  }
+
   /** The report's known fields of the right type; null when it is not a report. */
   const reportOf = (data) => {
     if (data === null || typeof data !== 'object' || data.kind !== 'media') return null
     const out = { kind: 'media' }
     for (const key of ['title', 'artist', 'album']) {
-      if (typeof data[key] === 'string') out[key] = data[key].slice(0, MAX_TEXT)
+      if (typeof data[key] === 'string') out[key] = clip(data[key])
     }
     if (data.artwork === null || (typeof data.artwork === 'string' && data.artwork.length <= MAX_ARTWORK)) out.artwork = data.artwork
     if (typeof data.playing === 'boolean') out.playing = data.playing
