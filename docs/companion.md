@@ -224,7 +224,7 @@ It is empty by default.
   - a loopback, `.localhost` or `.test` host;
   - a port;
   - more than one `*`.
-- Fremkit's own ports (4242 and 4243) on the loopback hosts are not refused as a pattern: they are excluded when the scripts are registered, as Fremdev's are.
+- As a safety net, whatever the patterns say, the scripts are registered with Fremkit's own ports (4242 and 4243) on the loopback hosts excluded, as Fremdev's are.
 - **Remove** takes the site off the list.
   It gives Chrome back only the origins Fremmusic itself asked for.
   An origin that was already granted when the site was added (by Fremdev or by Fremplay) stays granted.
@@ -251,7 +251,7 @@ It reads what the page tells its media session:
 
 It keeps the page's own handlers, calling the page's code first, and runs the Edge's taps through them.
 
-Failing that, it reads the page's audio or video element: the one playing, else the one that last played.
+Failing that, it reads one of the page's audio or video elements: the one playing, else the one that last played, else the first one in the page.
 From that element it reads only whether it plays, its current time, its duration and its playback rate.
 It can play it, pause it and seek it, and does nothing else with it.
 

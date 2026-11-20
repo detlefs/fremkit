@@ -29,7 +29,7 @@ tagged `vX.Y.Z`.
   - A new widget shows what a music tab is playing: the cover, the title, the artist and album, a progress bar you can tap to seek, and previous, play or pause and next.
   - It reads the page's media session, or failing that its playing audio or video element, so it works on YouTube Music, Spotify on the web, Deezer, SoundCloud, a radio…
   - A tap on the cover brings the tab forward.
-  - In the bar it shows the cover, the title and the play or pause button.
+  - In the bar it shows the cover, the title and the play or pause button (only its state on a thin bar).
   - When several tabs play, the Edge shows the one that started last, whichever linked browser it is in.
   - No sound leaves the browser, and only the shown track's details reach Fremkit.
   - Fremkit downloads the cover once, from the site that already served it to the browser.
