@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-// @ts-expect-error plain JS module
+// @ts-expect-error plain JS module outside server/, no declarations
 import { chooseShown, MUSIC_ACTIONS, normalizeTrack, startedAtAfter } from '../../companion/lib/music.js'
 // @ts-expect-error plain JS module outside server/, no declarations
 import { hostOfUrl, matchesHost, originsToRelease, parseMusicHost } from '../../companion/lib/musichosts.js'
@@ -23,6 +23,12 @@ describe('musichosts', () => {
     expect(matchesHost('https://music.example.com/watch?v=1', ['music.example.com'])).toBe(true)
     expect(matchesHost('https://x.music.example.com/', ['music.example.com'])).toBe(false)
     expect(matchesHost('https://eu.radio.example.org/', ['*.radio.example.org'])).toBe(true)
+    expect(matchesHost('https://a.b.radio.example.org/', ['*.radio.example.org'])).toBe(true)
+    expect(matchesHost('https://radio.example.org/', ['*.radio.example.org'])).toBe(false)
+    expect(matchesHost('https://axb.example.com/', ['a*b.example.com'])).toBe(true)
+    expect(matchesHost('https://ab.example.com/', ['a*b.example.com'])).toBe(true)
+    expect(matchesHost('https://acd.example.com/', ['a*b.example.com'])).toBe(false)
+    expect(matchesHost('https://axb.sub.example.com/', ['a*b.example.com'])).toBe(false)
     expect(matchesHost('chrome://settings', ['music.example.com'])).toBe(false)
   })
 
@@ -33,7 +39,10 @@ describe('musichosts', () => {
     expect(originsToRelease({ pattern: 'music.example.com', owned: true }, [], ['music.example.com'])).toEqual([])
     expect(originsToRelease({ pattern: 'music.example.com', owned: true }, [{ pattern: '*.example.com', owned: true }], [])).toEqual([])
     expect(originsToRelease({ pattern: 'music.example.com', owned: true }, [{ pattern: 'radio.example.org', owned: true }], [])).toEqual(both)
+    // parseMusicHost refuses every host a Fremdev built-in covers, so none can be listed; a built-in
+    // spelled directly is the closest case and must still release nothing.
     expect(originsToRelease({ pattern: 'localhost', owned: true }, [], [])).toEqual([])
+    expect(originsToRelease({ pattern: 'app.test', owned: true }, [], [])).toEqual([])
   })
 })
 
@@ -58,6 +67,8 @@ describe('music lib', () => {
   it('bounds numbers and actions', () => {
     expect(track({ position: NaN }).position).toBeNull()
     expect(track({ position: -1 }).position).toBeNull()
+    expect(track({ position: Infinity }).position).toBeNull()
+    expect(track({ duration: Infinity }).duration).toBeNull()
     expect(track({ position: 500, duration: 200 })).toMatchObject({ position: 200, duration: 200 })
     expect(track({ rate: 0 }).rate).toBe(1)
     expect(track({ rate: 17 }).rate).toBe(1)

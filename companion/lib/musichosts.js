@@ -46,10 +46,10 @@ export function matchesHost(url, hosts) {
 /**
  * The origins to give back when `entry` is removed: none unless Fremmusic owns them, and none that
  * another music entry, a Fremdev pattern or a Fremdev built-in origin still covers.
+ * Release is all-or-nothing per entry: both origins of a pattern are covered together.
  */
 export function originsToRelease(entry, rest, fremdevPatterns) {
   if (!entry?.owned) return []
   const others = [...(rest ?? []).map((e) => e.pattern), ...(fremdevPatterns ?? [])]
   return releasableOrigins(entry.pattern, others, []) ?? []
 }
-
