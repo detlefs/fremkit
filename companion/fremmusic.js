@@ -531,9 +531,12 @@ export function createFremmusic({
 
     /**
      * A manual tab goes with its document, and only that: Chrome reports a pushState route change
-     * (a music site's next track) as `loading` then `complete` too, so `loading` decides nothing. On
-     * `complete` the followed document is asked whether it still runs the relay; the tab is dropped
-     * when it does not answer. A listed tab stays across loads while its page stays on the list.
+     * (a music site's next track) as `loading` then `complete` too, so `loading` alone decides
+     * nothing. The followed document is asked whether it still runs the relay on a `loading` that
+     * carries a URL (a same-document change answers; a committed cross-document navigation has
+     * already lost the old document, so its track does not linger until, or without, a `complete`)
+     * and again on `complete`; the tab is dropped when it does not answer. A listed tab stays across
+     * loads while its page stays on the list.
      */
     async onTabUpdated(tabId, change, tab) {
       await loaded
@@ -541,10 +544,14 @@ export function createFremmusic({
       const entry = tabs[key]
       if (!entry || !change) return
       if (entry.manual) {
-        if (change.status !== 'complete') return
+        const asks = change.status === 'complete' || (change.status === 'loading' && typeof change.url === 'string')
+        if (!asks) return
         const target = entry.documentId ? { documentId: entry.documentId } : { frameId: 0 }
         const alive = await api.tabs.sendMessage(tabId, { type: 'fremmusic.ping' }, target).then((a) => a?.ok === true, () => false)
-        // Dropped, replaced or listed meanwhile: not this check's to decide.
+        // Dropped, replaced or listed meanwhile: not this check's to decide. A page event that came
+        // in during the ping replaces the entry, so a dead verdict is skipped on purpose then: a dead
+        // document sends no event, and a new document's top-frame event already dropped the tab by
+        // its documentId (onPageEvent).
         if (alive || tabs[key] !== entry || !entry.manual) return
       } else {
         const url = typeof change.url === 'string' ? change.url : tab?.url

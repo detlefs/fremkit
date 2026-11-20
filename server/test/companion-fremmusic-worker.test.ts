@@ -330,13 +330,16 @@ describe('companion/fremmusic.js', () => {
     await f.music.sendTab(9)
     expect(f.store.session.fremmusicTabs['9']).toMatchObject({ manual: true, documentId: 'DOC1' })
     await f.music.onPageEvent(report(), sender({ url: RADIO }, { id: 9, url: RADIO }))
+    f.api.tabs.sendMessage.mockImplementation(async () => ({ ok: true }))
+    // A loading without a URL (a reload starting) asks nothing: the complete will.
+    await f.music.onTabUpdated(9, { status: 'loading' }, { id: 9, url: RADIO })
+    expect(f.api.tabs.sendMessage).not.toHaveBeenCalled()
     // A pushState route change, as Chrome often reports it: loading with the URL, then complete.
     await f.music.onTabUpdated(9, { status: 'loading', url: `${RADIO}station/2` }, { id: 9, url: `${RADIO}station/2` })
-    expect(f.store.session.fremmusicTabs['9']).toBeDefined()
-    expect(f.api.tabs.sendMessage).not.toHaveBeenCalled()
-    f.api.tabs.sendMessage.mockImplementation(async () => ({ ok: true }))
-    await f.music.onTabUpdated(9, { status: 'complete' }, { id: 9, url: `${RADIO}station/2` })
     expect(f.api.tabs.sendMessage).toHaveBeenCalledWith(9, { type: 'fremmusic.ping' }, { documentId: 'DOC1' })
+    expect(f.store.session.fremmusicTabs['9']).toBeDefined()
+    await f.music.onTabUpdated(9, { status: 'complete' }, { id: 9, url: `${RADIO}station/2` })
+    expect(f.api.tabs.sendMessage).toHaveBeenCalledTimes(2)
     expect(f.store.session.fremmusicTabs['9']).toBeDefined()
     expect(f.states().at(-1)!.track).toMatchObject({ tabId: 9 })
   })
@@ -350,6 +353,20 @@ describe('companion/fremmusic.js', () => {
       throw new Error('No document')
     })
     await f.music.onTabUpdated(9, { status: 'complete' }, { id: 9, url: 'https://other.example.com/' })
+    expect(f.store.session.fremmusicTabs['9']).toBeUndefined()
+    expect(f.states().at(-1)!.track).toBeNull()
+  })
+
+  it('drops a manual tab at the loading of another document, before any complete', async () => {
+    const f = await makeFremmusic({ hosts: [], open: [{ id: 9, url: RADIO, windowId: 1 }] })
+    f.greet()
+    await f.music.sendTab(9)
+    await f.music.onPageEvent(report(), sender({ url: RADIO }, { id: 9, url: RADIO }))
+    // The navigation committed: the old document, and its relay, are gone.
+    f.api.tabs.sendMessage.mockImplementation(async () => {
+      throw new Error('No document')
+    })
+    await f.music.onTabUpdated(9, { status: 'loading', url: 'https://other.example.com/' }, { id: 9, url: 'https://other.example.com/' })
     expect(f.store.session.fremmusicTabs['9']).toBeUndefined()
     expect(f.states().at(-1)!.track).toBeNull()
   })
