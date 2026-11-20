@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ARTWORK_LRU, ARTWORK_MAX_BYTES, ARTWORK_TIMEOUT_MS, createArtworkCache } from '../src/companion/artwork.js'
+import { ARTWORK_CONCURRENCY, ARTWORK_LRU, ARTWORK_MAX_BYTES, ARTWORK_TIMEOUT_MS, createArtworkCache } from '../src/companion/artwork.js'
 import { PrivateAddressError, type PublicFetch } from '../src/net/pinned.js'
 
 const URL_A = 'https://img.example.com/a.jpg'
@@ -154,6 +154,37 @@ describe('createArtworkCache', () => {
     cache.pin(null)
     for (let i = 0; i < ARTWORK_LRU; i++) await cache.want(`https://img.example.com/more-${i}.jpg`)
     expect(cache.get(URL_A)).toBeNull()
+  })
+
+  it('runs ARTWORK_CONCURRENCY fetches at once, starts the pinned one next, and drops a waiting one no longer pinned', async () => {
+    expect(ARTWORK_CONCURRENCY).toBe(2)
+    const open: Array<() => void> = []
+    const fetch = vi.fn<PublicFetch>(() => new Promise<Response>((resolve) => open.push(() => resolve(image(new Uint8Array([1]))))))
+    const cache = createArtworkCache({ fetch, isPrivate: PUBLIC })
+    const url = (i: number) => `https://img.example.com/${i}.jpg`
+    void cache.want(url(0))
+    void cache.want(url(1))
+    cache.pin(url(2))
+    const third = cache.want(url(2))
+    const fourth = cache.want(url(3))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(fetch.mock.calls.map(([u]) => u)).toEqual([url(0), url(1)])
+    // Another cover pinned: the waiting one it replaced is dropped and settles, unfetched.
+    cache.pin(url(3))
+    await third
+    expect(cache.get(url(2))).toBeNull()
+    // A fetch done: the pinned one starts.
+    open.shift()!()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(fetch.mock.calls.map(([u]) => u)).toEqual([url(0), url(1), url(3)])
+    while (open.length > 0) open.shift()!()
+    await fourth
+    expect(cache.get(url(3))).toBe('data:image/jpeg;base64,AQ==')
+    // Wanted again once shown again, it is fetched then.
+    cache.pin(url(2))
+    void cache.want(url(2))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(fetch.mock.calls.map(([u]) => u)).toEqual([url(0), url(1), url(3), url(2)])
   })
 
   it('a failed fetch is kept as null, not retried', async () => {

@@ -273,6 +273,37 @@ describe('CompanionMusic and the cover cache', () => {
     expect([...art.waiting.keys()]).toEqual(['https://img.example.com/shown.jpg', 'https://img.example.com/hidden.jpg'])
   })
 
+  it('with the real cache, a page rotating its artwork fetches at most 2 at once, and never a cover no longer shown', async () => {
+    vi.useRealTimers()
+    const open: Array<() => void> = []
+    let running = 0
+    let most = 0
+    const fetch = vi.fn(async () => {
+      running++
+      most = Math.max(most, running)
+      await new Promise<void>((resolve) => open.push(resolve))
+      running--
+      return new Response(new Uint8Array([1]), { status: 200, headers: { 'content-type': 'image/png' } })
+    })
+    const cache = createArtworkCache({ fetch, isPrivate: async () => false })
+    const { music } = setup(cache)
+    music.connect(A)
+    const url = (i: number) => `https://img.example.com/rotating-${i}.png`
+    for (let i = 0; i < 10; i++) {
+      music.onState(A, track({ artwork: url(i), position: i }))
+      await new Promise((r) => setTimeout(r, 0))
+    }
+    // The first two went out; the ones shown while they hang were dropped, the last one waits.
+    expect(fetch.mock.calls.map(([u]) => u)).toEqual([url(0), url(1)])
+    while (open.length > 0) {
+      open.shift()!()
+      await new Promise((r) => setTimeout(r, 0))
+    }
+    expect(fetch.mock.calls.map(([u]) => u)).toEqual([url(0), url(1), url(9)])
+    expect(most).toBeLessThanOrEqual(2)
+    expect(music.coverSnapshot()).toEqual({ key: coverKeyOf(url(9)), artwork: 'data:image/png;base64,AQ==' })
+  })
+
   it('keeps the shown cover however many others the cache fetches meanwhile', async () => {
     const fetch = vi.fn(async () => new Response(new Uint8Array([1]), { status: 200, headers: { 'content-type': 'image/png' } }))
     const cache = createArtworkCache({ fetch, isPrivate: async () => false })

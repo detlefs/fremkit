@@ -21,6 +21,11 @@ export const ARTWORK_MAX_BYTES = 1_048_576
 export const ARTWORK_TIMEOUT_MS = 5_000
 /** How many URLs the cache holds, covers and failures alike. */
 export const ARTWORK_LRU = 16
+/**
+ * How many covers are fetched at once. A page that rotates its artwork URL faster than a fetch
+ * answers queues the rest, and a queued cover that is no longer pinned (shown) is dropped unfetched.
+ */
+export const ARTWORK_CONCURRENCY = 2
 /** One hop for the site's own canonicalisation, a couple more for a CDN. */
 const MAX_REDIRECTS = 3
 const ARTWORK_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'])
@@ -32,12 +37,15 @@ export interface ArtworkCache {
   get(url: string): string | null
   /**
    * Fetches `url` unless it is cached, in flight or a `data:` URL; `onReady` runs once a cover is
-   * cached. The promise settles (never rejects) once `get(url)` gives its final answer.
+   * cached. At most `ARTWORK_CONCURRENCY` fetches run at once: past that, `url` waits its turn, and
+   * is dropped unfetched when it is not the pinned URL by then. The promise settles (never
+   * rejects) once `get(url)` gives its final answer, or once the want is dropped.
    */
   want(url: string, onReady?: () => void): Promise<void>
   /**
    * Keeps `url` from being evicted (null: nothing pinned). The shown track's cover is pinned, so
-   * other covers wanted meanwhile never push it out and a later poll never loses it.
+   * other covers wanted meanwhile never push it out and a later poll never loses it. A waiting
+   * want for any other URL is dropped.
    */
   pin(url: string | null): void
 }
@@ -55,13 +63,24 @@ export interface ArtworkCacheOptions {
 
 class ArtworkRefused extends Error {}
 
+/** A wanted URL: whoever waits for its cover, and a promise settled once it is fetched or dropped. */
+type Want = { waiting: Array<() => void>; done: Promise<void>; settle: () => void }
+
+function newWant(): Want {
+  let settle: () => void = () => {}
+  const done = new Promise<void>((resolve) => { settle = resolve })
+  return { waiting: [], done, settle }
+}
+
 export function createArtworkCache(opts: ArtworkCacheOptions = {}): ArtworkCache {
   const fetchImpl = opts.fetch ?? publicFetch
   const isPrivate = opts.isPrivate ?? ((host: string) => resolvesToPrivate(host))
   /** Settled URLs, oldest first: a cover, or null for a failure. */
   const cache = new Map<string, string | null>()
-  /** URLs being fetched: whoever is waiting for them, and the fetch itself. */
-  const inFlight = new Map<string, { waiting: Array<() => void>; done: Promise<void> }>()
+  /** URLs being fetched: whoever is waiting for them, and when they settle. */
+  const inFlight = new Map<string, Want>()
+  /** URLs waiting for a free fetch, oldest first. */
+  const queued = new Map<string, Want>()
   let pinned: string | null = null
 
   function remember(url: string, value: string | null): void {
@@ -77,22 +96,32 @@ export function createArtworkCache(opts: ArtworkCacheOptions = {}): ArtworkCache
     }
   }
 
-  function start(url: string): { waiting: Array<() => void>; done: Promise<void> } {
-    const waiting: Array<() => void> = []
-    const done = fetchCover(url, fetchImpl, isPrivate).then(
+  function launch(url: string, entry: Want): void {
+    inFlight.set(url, entry)
+    void fetchCover(url, fetchImpl, isPrivate).then(
       (cover) => cover,
       () => null,
     ).then((cover) => {
       inFlight.delete(url)
       remember(url, cover)
-      if (cover === null) return
-      for (const onReady of waiting) {
-        try { onReady() } catch { /* one listener's failure is not the cache's */ }
+      if (cover !== null) {
+        for (const onReady of entry.waiting) {
+          try { onReady() } catch { /* one listener's failure is not the cache's */ }
+        }
       }
+      entry.settle()
+      pump()
     })
-    const entry = { waiting, done }
-    inFlight.set(url, entry)
-    return entry
+  }
+
+  /** Starts the waiting wants as fetches free up; one no longer pinned is dropped unfetched. */
+  function pump(): void {
+    for (const [url, entry] of queued) {
+      if (inFlight.size >= ARTWORK_CONCURRENCY) return
+      queued.delete(url)
+      if (url === pinned) launch(url, entry)
+      else entry.settle()
+    }
   }
 
   return {
@@ -106,12 +135,22 @@ export function createArtworkCache(opts: ArtworkCacheOptions = {}): ArtworkCache
     },
     want(url, onReady) {
       if (url.startsWith('data:') || cache.has(url)) return Promise.resolve()
-      const entry = inFlight.get(url) ?? start(url)
+      let entry = inFlight.get(url) ?? queued.get(url)
+      if (!entry) {
+        entry = newWant()
+        if (inFlight.size < ARTWORK_CONCURRENCY) launch(url, entry)
+        else queued.set(url, entry)
+      }
       if (onReady) entry.waiting.push(onReady)
       return entry.done
     },
     pin(url) {
       pinned = url
+      for (const [waiting, entry] of queued) {
+        if (waiting === url) continue
+        queued.delete(waiting)
+        entry.settle()
+      }
     },
   }
 }

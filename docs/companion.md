@@ -291,6 +291,7 @@ So the Fremkit server fetches an `https:` cover itself, once per cover:
 - JPEG, PNG, WebP, GIF or AVIF only, 1 MB at most, 5 seconds at most.
 
 It keeps the last 16 covers in memory (a failure too, so a broken cover is asked once), and the cover on screen is never pushed out.
+Only the cover on screen is fetched, at most two at once: a cover that is no longer shown by the time its turn comes is never fetched.
 It publishes the cover as a `data:` URL on a channel of its own, `companion:music:cover`, so the track's position can move every second without carrying the image.
 A cover that fails shows the placeholder.
 
