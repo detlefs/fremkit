@@ -4,7 +4,7 @@
 
 import { localize, t } from './i18n.js'
 import { browserName } from './lib/browser.js'
-import { BUILTIN_PERMISSION_ORIGINS, parsePattern } from './lib/devhosts.js'
+import { BUILTIN_PERMISSION_ORIGINS, isFremkitUrl, parsePattern } from './lib/devhosts.js'
 import { homePath } from './lib/devlog.js'
 import { clearBeforeCapture, dataUrlBlob, thumbOf } from './lib/devshot.js'
 import { dismissShotOverlay } from './lib/shotview.js'
@@ -148,8 +148,8 @@ function musicProbe() {
 async function inspectMusic() {
   // Set once the look is over, so the card does not say "no music" while it is under way.
   let found = { media: false, title: '', artist: '', playing: false }
-  // Incognito tabs are never followed: not even looked at.
-  if (Number.isInteger(tab?.id) && tab.id >= 0 && !tab.incognito) {
+  // Incognito tabs and Fremkit's own pages are never followed: not even looked at.
+  if (Number.isInteger(tab?.id) && tab.id >= 0 && !tab.incognito && !isFremkitUrl(tab.url)) {
     try {
       const [probe] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: musicProbe })
       const r = probe?.result
@@ -418,9 +418,11 @@ function renderFremmusic() {
   $('fremmusicstate').setAttribute('aria-label', t(playing ? 'fremmusicPlaying' : 'fremmusicPaused'))
 
   const host = musicHost()
-  $('fremmusicsend').hidden = !media || Boolean(followed)
+  // Fremkit's own pages (the admin open in this browser) are never sent, whatever they play.
+  const own = isFremkitUrl(tab?.url)
+  $('fremmusicsend').hidden = !media || own || Boolean(followed)
   $('fremmusicsend').disabled = musicBusy
-  $('fremmusicalways').hidden = !media || !host || matchesHost(tab?.url, musicPatterns())
+  $('fremmusicalways').hidden = !media || own || !host || matchesHost(tab?.url, musicPatterns())
   $('fremmusicalways').disabled = musicBusy
 
   const note = outdated ? 'fremmusicUpdate' : !looked ? null : !media ? 'fremmusicNoMedia' : followed?.manual === true ? 'fremmusicReloadHint' : null

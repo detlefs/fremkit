@@ -77,6 +77,22 @@ function matches(host, pattern) {
   return label.length >= head.length + tail.length && label.startsWith(head) && label.endsWith(tail)
 }
 
+/**
+ * Whether a page URL is one of Fremkit's own pages (FREMKIT_EXCLUDES as a test: a loopback host on
+ * one of the server's ports). `inOrigins` cannot say it: it compares hosts and ignores ports.
+ */
+export function isFremkitUrl(url) {
+  let u
+  try {
+    u = new URL(url)
+  } catch {
+    return false
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return false
+  const host = u.hostname.toLowerCase()
+  return (LOOPBACK.includes(host) || host.endsWith('.localhost')) && FREMKIT_PORTS.includes(u.port)
+}
+
 /** Whether a page URL is a dev page: a built-in host or one of the user's accepted patterns. */
 export function isDevUrl(url, patterns = []) {
   let u
@@ -86,8 +102,8 @@ export function isDevUrl(url, patterns = []) {
     return false
   }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return false
+  if (isFremkitUrl(url)) return false
   const host = u.hostname.toLowerCase()
-  if ((LOOPBACK.includes(host) || host.endsWith('.localhost')) && FREMKIT_PORTS.includes(u.port)) return false
   if (isBuiltinHost(host)) return true
   return patterns.some((p) => typeof p === 'string' && matches(host, p))
 }

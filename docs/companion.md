@@ -185,7 +185,8 @@ Opening the popup lets it look at the tab it was opened on.
 That look uses the `activeTab` grant that the click on the extension gives.
 It is a one-shot, read-only probe in the tab's top frame.
 The probe reads only the media session's title, artist and playback state, and whether an `<audio>` or `<video>` element is playing or has played.
-It reads nothing else, and an incognito tab is not looked at.
+It reads nothing else.
+An incognito tab is not looked at, nor one of Fremkit's own pages (ports 4242 and 4243 on this Mac): neither is ever sent.
 
 - With no media in the tab, the card says *Aucune musique dans cet onglet* / *No music in this tab* and offers nothing.
 - With media, the card shows the title and the artist, playing or paused, and up to two buttons.

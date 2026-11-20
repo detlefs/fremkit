@@ -324,6 +324,19 @@ describe('companion/fremmusic.js', () => {
     expect(f.store.session.fremmusicTabs?.['8']).toBeUndefined()
   })
 
+  it("refuses to send one of Fremkit's own pages, before it looks at the tab", async () => {
+    const f = await makeFremmusic({ hosts: [], open: [{ id: 9, url: 'http://127.0.0.1:4242/admin', windowId: 1 }, { id: 10, url: 'https://app.localhost:4243/', windowId: 1 }] })
+    expect(await f.music.sendTab(9)).toBe('error')
+    expect(await f.music.sendTab(10)).toBe('error')
+    expect(f.api.scripting.executeScript).not.toHaveBeenCalled()
+    expect(f.store.session.fremmusicTabs?.['9']).toBeUndefined()
+    // The popup neither looks at such a tab nor offers its buttons there.
+    const popup = source('popup.js')
+    expect(popup).toContain('!tab.incognito && !isFremkitUrl(tab.url)')
+    expect(popup).toContain("$('fremmusicsend').hidden = !media || own || Boolean(followed)")
+    expect(popup).toMatch(/\$\('fremmusicalways'\)\.hidden = !media \|\| own \|\|/)
+  })
+
   it('never drops a manual tab on loading alone: a route change (loading, then complete) with a live relay keeps it', async () => {
     const f = await makeFremmusic({ hosts: [], open: [{ id: 9, url: RADIO, windowId: 1 }] })
     f.greet()

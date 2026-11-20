@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 // @ts-expect-error plain JS module outside server/, no declarations
-import { BUILTIN_PERMISSION_ORIGINS, FREMKIT_EXCLUDES, inOrigins, isDevUrl, parsePattern, releasableOrigins } from '../../companion/lib/devhosts.js'
+import { BUILTIN_PERMISSION_ORIGINS, FREMKIT_EXCLUDES, inOrigins, isDevUrl, isFremkitUrl, parsePattern, releasableOrigins } from '../../companion/lib/devhosts.js'
 // @ts-expect-error plain JS module
 import { boundBuildLines, boundFrames, consoleBuild, errorText, framePlace, homePath, hotReloadSignal, isNoise, MAX_BUILD_EXTRA, MAX_BUILD_LINE, MAX_FRAME, MAX_FRAME_LINES, MAX_FRAMES, MAX_STACK, MAX_STACK_LINES, MAX_TEXT, METHODS, methodOf, parseStack, pathOf, RateLimiter } from '../../companion/lib/devlog.js'
 // @ts-expect-error plain JS module
@@ -60,6 +60,15 @@ describe('devhosts', () => {
   it('excludes both Fremkit ports on every loopback host, and only those', () => {
     for (const u of ['http://app.localhost:4242/', 'http://127.0.0.1:4243/', 'http://[::1]:4243/', 'https://x.localhost:4243/']) expect(isDevUrl(u, []), u).toBe(false)
     expect(isDevUrl('http://localhost:4301/', [])).toBe(true)
+  })
+
+  it("recognises Fremkit's own pages: a loopback host on 4242 or 4243, under either scheme", () => {
+    const yes = ['http://127.0.0.1:4242/admin', 'https://127.0.0.1:4243/', 'http://localhost:4242/', 'http://[::1]:4243/x', 'http://app.localhost:4242/']
+    const no = ['http://127.0.0.1:4301/', 'http://localhost/', 'https://music.example.com:4242/', 'http://192.0.2.1:4243/', 'chrome://extensions', 'nonsense', undefined]
+    for (const u of yes) expect(isFremkitUrl(u), u).toBe(true)
+    for (const u of no) expect(isFremkitUrl(u), String(u)).toBe(false)
+    // inOrigins ignores ports: it cannot answer this.
+    expect(inOrigins('http://127.0.0.1:4242/admin', FREMKIT_EXCLUDES)).toBe(false)
   })
 
   it('refuses wildcards over public suffixes and numeric labels', () => {

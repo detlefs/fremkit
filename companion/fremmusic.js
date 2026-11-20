@@ -23,7 +23,7 @@
 // `chrome.storage.session.fremmusicSupport` for the popup. Nothing is sent unless this socket's
 // `ready` said `modules.fremmusic`.
 
-import { FREMKIT_EXCLUDES, inOrigins } from './lib/devhosts.js'
+import { FREMKIT_EXCLUDES, inOrigins, isFremkitUrl } from './lib/devhosts.js'
 import { chooseShown, MUSIC_ACTIONS, normalizeTrack, startedAtAfter } from './lib/music.js'
 import { hostOfUrl, matchesHost, parseMusicHost } from './lib/musichosts.js'
 import * as protocol from './lib/protocol.js'
@@ -475,13 +475,14 @@ export function createFremmusic({
 
     /**
      * The popup's *Show on the Edge*: the relay and the hook into the tab's top frame (the popup's
-     * click granted activeTab), and the tab followed until its document goes.
+     * click granted activeTab), and the tab followed until its document goes. Never an incognito
+     * tab, nor one of Fremkit's own pages (the scripts are never registered there either).
      */
     async sendTab(tabId) {
       await loaded
       if (!on || !validId(tabId)) return 'error'
       const tab = await api.tabs.get(tabId).catch(() => null)
-      if (!tab || tab.incognito) return 'error'
+      if (!tab || tab.incognito || isFremkitUrl(tab.url)) return 'error'
       let documentId
       try {
         const [probe] = await api.scripting.executeScript({ target: { tabId, frameIds: [0] }, func: probeMedia })
