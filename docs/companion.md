@@ -236,7 +236,8 @@ It is empty by default.
 - The tab Fremplay is sharing is never chosen.
 - Of the other followed tabs with a track, the Edge shows the one that most recently started playing, across every linked browser.
 - A tab that pauses stays shown until another one starts.
-  Its last track stays on screen, paused, while the tab is open.
+  Its last track stays on screen, paused, while the tab is open and on that page.
+- A listed site's tab that reloads, or loads another page, shows the new page's track: nothing until that page declares one.
 - When the shown tab closes or drops off, the next most recent one takes over.
   With none, the widget says *Rien en lecture* / *Nothing playing*.
 

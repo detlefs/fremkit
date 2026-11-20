@@ -392,6 +392,22 @@ describe('companion/fremmusic.js', () => {
     expect(f.store.session.fremmusicTabs['7']).toBeUndefined()
   })
 
+  it("clears a listed tab's track when it loads a page with no media: the new top frame's empty report", async () => {
+    const f = await makeFremmusic()
+    f.greet()
+    await f.music.onPageEvent(report(), sender())
+    expect(f.states().at(-1)!.track).toMatchObject({ tabId: 7, playing: true })
+    await f.music.onTabUpdated(7, { status: 'loading' }, { id: 7, url: MUSIC })
+    await f.music.onTabUpdated(7, { status: 'complete' }, { id: 7, url: MUSIC })
+    // Still playing as far as the worker knows, until the new page's hook reports.
+    expect(f.states().at(-1)!.track).toMatchObject({ tabId: 7 })
+    // What hook.js sends at install in a top frame with nothing to tell.
+    const empty = { target: 'worker', type: 'music.event', kind: 'media', playing: false, readAt: 6_000, actions: [] }
+    await f.music.onPageEvent(empty, sender({ documentId: 'DOC2' }))
+    expect(f.states().at(-1)!.track).toBeNull()
+    expect(f.music.active()).toBe(false)
+  })
+
   it('always shows a site: its exact host listed once with the owned flag, scripts registered, the tab kept', async () => {
     const f = await makeFremmusic({ hosts: [], granted: [], open: [{ id: 9, url: 'https://eu.radio.example.org/live', windowId: 1 }] })
     f.greet()

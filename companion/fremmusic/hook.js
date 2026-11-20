@@ -22,6 +22,9 @@
 let take
 try {
   const doc = document
+  // The top frame's first report always goes out, empty or not: a listed tab that reloads, or loads
+  // another page of its host, then replaces the old page's track (an empty report is no track).
+  const isTop = window.top === window
   const session = navigator.mediaSession
   if (!session || typeof session !== 'object') return
   const Media = typeof HTMLMediaElement === 'function' ? HTMLMediaElement : null
@@ -47,13 +50,14 @@ try {
     mediaProto: Media ? Media.prototype : null,
     WeakSetOf: WeakSet,
     MapOf: Map,
+    isTop,
   }
 } catch {
   return
 }
 const {
   session, proto, doc, dispatch, addListener, Custom, query, now, later, reflectApply, fnToString, gopd, defineProperty, getProto,
-  quote, parse, hasOwn, isFiniteNumber, mediaProto, WeakSetOf, MapOf,
+  quote, parse, hasOwn, isFiniteNumber, mediaProto, WeakSetOf, MapOf, isTop,
 } = take
 
 // Once per page, whichever extension run injects it: a manual send and then the host listed, or an
@@ -502,9 +506,11 @@ try {
   // no commands, reports still go out
 }
 
-// A page already playing when the hook arrives (a manual send) has set its metadata already.
+// A page already playing when the hook arrives (a manual send) has set its metadata already. The
+// top frame reports even with nothing to tell, so a new page clears the previous one's track; a
+// frame without media stays quiet, so it never hides another frame's.
 try {
-  if (hasMedia()) send()
+  if (isTop || hasMedia()) send()
 } catch {
   // nothing to tell
 }

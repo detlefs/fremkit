@@ -84,7 +84,7 @@ const media = (over: Partial<Media> = {}): Media => ({
 })
 
 /** A page: one document, one media session, the hook injected by `inject()` (call it again to inject twice). */
-function makePage({ metadata, playbackState, elements = [] }: { metadata?: unknown; playbackState?: string; elements?: Media[] } = {}) {
+function makePage({ metadata, playbackState, elements = [], top = true }: { metadata?: unknown; playbackState?: string; elements?: Media[]; top?: boolean } = {}) {
   let clock = 1_000_000
   const timers: Array<{ at: number; fn: () => void }> = []
   const listeners: Record<string, Listener[]> = {}
@@ -144,11 +144,14 @@ function makePage({ metadata, playbackState, elements = [] }: { metadata?: unkno
   if (metadata !== undefined) session.metadata = metadata
   if (playbackState !== undefined) session.playbackState = playbackState
   const navigator = { mediaSession: session }
+  // The frame's window: its own top, or a frame inside another page.
+  const window: { top?: unknown } = {}
+  window.top = top ? window : {}
   const Date = { now: () => clock }
   const setTimeout = (fn: () => void, ms: number) => void timers.push({ at: clock + (ms ?? 0), fn })
   const inject = (target: unknown = EventTarget) =>
-    new Function('navigator', 'document', 'EventTarget', 'CustomEvent', 'Date', 'setTimeout', 'HTMLMediaElement', source('fremmusic/hook.js'))(
-      navigator, document, target, FakeCustomEvent, Date, setTimeout, HTMLMediaElement,
+    new Function('navigator', 'document', 'EventTarget', 'CustomEvent', 'Date', 'setTimeout', 'HTMLMediaElement', 'window', source('fremmusic/hook.js'))(
+      navigator, document, target, FakeCustomEvent, Date, setTimeout, HTMLMediaElement, window,
     )
   /** Moves the clock, running the timers that fall due on the way. */
   const advance = (ms: number) => {
@@ -184,14 +187,25 @@ describe('fremmusic/hook.js', () => {
     expect(normalizeTrack(r, 'music.example.com')).toMatchObject({ title: 'Song', playing: true, artwork: 'https://img.example.com/a-96.jpg' })
   })
 
-  it('sends nothing at install on a page with no media', () => {
-    const p = makePage()
+  it('sends nothing at install in a frame with no media', () => {
+    const p = makePage({ top: false })
     p.inject()
     expect(p.reports()).toEqual([])
   })
 
-  it('reports each metadata, playback state and handler change, calling the originals', () => {
+  it('sends one empty report at install in a top frame with no media, which is no track', () => {
     const p = makePage()
+    p.inject()
+    const reports = p.reports()
+    expect(reports).toHaveLength(1)
+    expect(reports[0]).toMatchObject({ kind: 'media', playing: false, actions: [] })
+    expect(reports[0]).not.toHaveProperty('title')
+    expect(normalizeTrack(reports[0], 'music.example.com')).toBeNull()
+  })
+
+  it('reports each metadata, playback state and handler change, calling the originals', () => {
+    // A frame: no install report, so each report here is one change.
+    const p = makePage({ top: false })
     p.inject()
     p.session.metadata = track
     p.session.playbackState = 'playing'
@@ -248,7 +262,7 @@ describe('fremmusic/hook.js', () => {
   })
 
   it('keeps no handler the browser refused, and the page still sees the error', () => {
-    const p = makePage()
+    const p = makePage({ top: false })
     p.inject()
     expect(() => p.session.setActionHandler('skipad', vi.fn())).toThrow(TypeError)
     expect(p.reports()).toEqual([])
