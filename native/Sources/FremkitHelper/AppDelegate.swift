@@ -22,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The server's access secret: made at launch, presented by everything that talks to the server.
     private var access: ServerAccess?
     private var admin: AdminWindow?
+    private let presence = AppPresence()
+    private let mainMenu = MainMenu()
     private var server: ServerProcess?
     private var menu: StatusMenu?
     #if FREMKIT_SPARKLE
@@ -114,7 +116,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.onBrightness = { [weak brightness] level in brightness?.setFromMenu(level) }
         self.brightness = brightness
 
-        admin = AdminWindow(url: Self.parseURL(config.adminUrl, what: "adminUrl"), access: access)
+        let adminURL = Self.parseURL(config.adminUrl, what: "adminUrl")
+        admin = AdminWindow(url: adminURL, access: access, presence: presence, menu: mainMenu)
+        wireMainMenu()
 
         let server = ServerProcess(config: config, access: access)
         server.onStateChange = { [weak self] state in
@@ -373,6 +377,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Cmd-H temporarily hides the app without changing the user's dashboard preference.
     func applicationDidHide(_ notification: Notification) { kiosk?.applicationDidHide() }
     func applicationDidUnhide(_ notification: Notification) { kiosk?.applicationDidUnhide() }
+
+    // MARK: - Windows on the Mac
+
+    /// What ⌘R, ⌘Q and ⌘H do, which depends on the window in front.
+    private func wireMainMenu() {
+        mainMenu.onReload = { [weak self] in self?.admin?.reloadAdmin() }
+        mainMenu.onQuit = { NSApp.terminate(nil) }
+        mainMenu.onHide = { NSApp.hide(nil) }
+    }
 
     private func syncFences() {
         let active = config.fence && kiosk?.isShowingDashboard == true
