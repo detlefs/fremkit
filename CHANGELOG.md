@@ -10,21 +10,10 @@ Anything that changes what the dashboard, the admin or a widget can do gets a li
 (`package.json`, `server/package.json`, `ui/package.json`, `server/src/version.ts`) and is
 tagged `vX.Y.Z`.
 
-## 0.5.3 — 2026-11-21
+## Unreleased
 
 ### Added
 
-- **Docker: a widget can start, stop and restart a container.** The `docker-local` channel, which
-  only listed containers until now, takes three commands. They act on a container of the list and
-  on the Docker of this Mac only; nothing can be removed, killed or run inside a container. A
-  widget has to ask for these commands and you have to accept them: the Docker containers widget
-  you have installed stays read-only until a version of it does.
-- **iPad app 1.0.1: Forget this Mac.** The "Can't reach the Mac" screen has a **Forget this Mac**
-  button, which asks first. An iPad paired with a Mac that is not coming back no longer stays on
-  that screen for good: forget it, then pair with another.
-- **Android app: Forget this Mac on the "Can't reach the Mac" screen.** The app could already
-  forget its Mac, but from its settings, which that screen only opens with a long press on the
-  Mac's name. The button is now on the screen itself and asks first, as on the iPad.
 - **Fremmusic: a browser tab's music on the Edge.**
   - A new widget shows what a music tab is playing: the cover, the title, the artist and album, a progress bar you can tap to seek, and previous, play or pause and next.
   - It reads the page's media session, or failing that its playing audio or video element, so it works on YouTube Music, Spotify on the web, Deezer, SoundCloud, a radio…
@@ -44,6 +33,22 @@ tagged `vX.Y.Z`.
   - Private (incognito) tabs are never followed, and a tab Fremplay is sharing is never shown.
   - The extension asks for no new permission at install.
   - With an older Fremkit, Fremplay and Fremdev keep working, and the popup says to update Fremkit for Fremmusic.
+
+## 0.5.3 — 2026-11-21
+
+### Added
+
+- **Docker: a widget can start, stop and restart a container.** The `docker-local` channel, which
+  only listed containers until now, takes three commands. They act on a container of the list and
+  on the Docker of this Mac only; nothing can be removed, killed or run inside a container. A
+  widget has to ask for these commands and you have to accept them: the Docker containers widget
+  you have installed stays read-only until a version of it does.
+- **iPad app 1.0.1: Forget this Mac.** The "Can't reach the Mac" screen has a **Forget this Mac**
+  button, which asks first. An iPad paired with a Mac that is not coming back no longer stays on
+  that screen for good: forget it, then pair with another.
+- **Android app: Forget this Mac on the "Can't reach the Mac" screen.** The app could already
+  forget its Mac, but from its settings, which that screen only opens with a long press on the
+  Mac's name. The button is now on the screen itself and asks first, as on the iPad.
 - **Fremdev**: a new widget lists the dev tabs the Fremkit Companion extension (0.2.0) watches (JS
   errors, failed requests, dev server down), each with a red/orange/green light; tap a row to
   unfold its last 20 errors and failed requests (time, repeat count, message, file:line where it
