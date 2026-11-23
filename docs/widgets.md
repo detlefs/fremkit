@@ -19,6 +19,7 @@ To write your own, see [writing-widgets.md](writing-widgets.md).
 | [cpu](#cpu) | CPU load and temperature | — | 4 cells | 8 × 4 |
 | [disk](#disk) | Disk usage and available space | — | — | 16 × 4 |
 | [disk-map](#disk-map) | What fills the disk, as rings you drill into | — | 2 cells | 24 × 9 |
+| [fremmusic](#fremmusic) | What a Chrome music tab is playing, with its controls | — | 6 cells | 16 × 5 |
 | [fremplay](#fremplay) | The video of a Chrome tab, with touch controls | — | 3 cells | 28 × 16 |
 | [gif-board](#gif-board) | Favourite GIFs in groups, tap to copy one | Giphy (search only, optional) | 2 cells | 16 × 8 |
 | [memory](#memory) | Memory usage, available RAM and swap | — | 4 cells | 8 × 4 |
@@ -252,6 +253,21 @@ beside the ring; a narrower one, and the compact rendering (2 cells), show the r
 | `root` | enum | `home` | both | `home` (the home folder) or `volume` |
 | `volume` | string | `""` | both | With `volume`: its name under `/Volumes`. Network volumes are not offered |
 | `rings` | enum | `3` | tile | Rings around the centre, 2 to 4 |
+
+## fremmusic
+
+*Fremmusic* — what a music tab in Chrome is playing, followed by the Fremkit Companion extension.
+It reads the page's media session, or failing that its playing audio or video element.
+It shows the cover, the title, the artist and album, a progress bar and the site's host.
+Previous, play or pause and next show when the site supports them.
+The progress bar shows when the position and the duration are known, and a tap on it seeks when the site allows it.
+A tap on the cover brings the tab forward in Chrome.
+In the bar it shows the cover, the title and the play or pause button; on the thinnest bar, only the play or pause state on the cover.
+Until a track shows, the tile says what is missing: the extension, the browser, or something playing.
+
+Minimum size 8 × 4, default 16 × 5. No settings.
+
+How a tab gets there, and what leaves the browser, is in [docs/companion.md](companion.md#fremmusic-the-music-of-a-tab).
 
 ## fremplay
 

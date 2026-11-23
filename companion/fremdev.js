@@ -180,6 +180,8 @@ export function createFremdev({
   date = (ms) => new Date(ms).toLocaleString(),
   // The open-in-editor request to the tab's own dev server (lib/devopen.js).
   fetch = globalThis.fetch.bind(globalThis),
+  // The other modules' names (Fremmusic's), said with Fremdev's whenever it says its own again.
+  extraModules = () => [],
 }) {
   let on = false
   let patterns = []
@@ -678,7 +680,7 @@ export function createFremdev({
     await storage.local.set({ fremdev: { ...saved, on: true } })
     listen(true)
     await sync({ inject: true })
-    if (support === 'yes') send(protocol.modulesMsg(modules()))
+    if (support === 'yes') send(protocol.modulesMsg([...modules(), ...extraModules()]))
     refresh({ changed: true })
   }
 
@@ -715,7 +717,7 @@ export function createFremdev({
       flight.clear()
       await storage.session.set({ devTabs: {} })
       await perfMemory.clear()
-      if (support === 'yes') send(protocol.modulesMsg(modules()))
+      if (support === 'yes') send(protocol.modulesMsg([...modules(), ...extraModules()]))
       refresh()
     },
 
@@ -736,7 +738,7 @@ export function createFremdev({
       known = support
       storage.session.set({ fremdevSupport: known }).catch(() => undefined)
       void loaded.then(() => {
-        if (support === 'yes' && on) send(protocol.modulesMsg(modules()))
+        if (support === 'yes' && on) send(protocol.modulesMsg([...modules(), ...extraModules()]))
         refresh({ changed: on && support === 'yes' })
         // Whatever the answer, the worker decides whether the socket is still wanted.
         wantSocket()

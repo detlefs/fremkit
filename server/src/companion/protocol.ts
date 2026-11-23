@@ -142,6 +142,8 @@ const Token = z.string().refine(isWellFormedToken, 'not a token')
 /** The extension's modules. */
 export const FREMPLAY_MODULE = 'fremplay'
 export const FREMDEV_MODULE = 'fremdev'
+/** Fremmusic: a browser music tab's now-playing (`music.state`), driven from the Edge (`music.command`). */
+export const FREMMUSIC_MODULE = 'fremmusic'
 /** Fremdev can answer `dev.report.ask`; announced only while Fremdev is on. */
 export const FREMDEV_REPORT_MODULE = 'fremdev.report'
 
@@ -363,6 +365,73 @@ export const DevTabSchema = z.strictObject({
 })
 export type DevTab = z.infer<typeof DevTabSchema>
 
+/** What a music tab's page lets the Edge do (companion/lib/music.js `MUSIC_ACTIONS`). */
+export const MUSIC_ACTIONS = ['play', 'pause', 'previous', 'next', 'seek'] as const
+export type MusicAction = (typeof MUSIC_ACTIONS)[number]
+
+/** The longest title, artist or album, in characters (code points), as the extension clips them. */
+export const MUSIC_MAX_TEXT = 256
+/** The longest `https:` artwork URL. */
+export const MUSIC_MAX_HTTPS_ARTWORK = 2048
+/**
+ * The longest `data:` artwork, its prefix included: a page's own image, passed through as is. The
+ * socket caps a message at 64 KiB, so this stays well under it with the rest of the track.
+ */
+export const MUSIC_MAX_DATA_ARTWORK = 48_000
+
+/**
+ * A text the extension clipped to `MUSIC_MAX_TEXT` code points: an emoji is two UTF-16 units, so
+ * `.max()` alone (which counts units) would refuse a title the extension sent as within bounds.
+ */
+const MusicText = z
+  .string()
+  .max(MUSIC_MAX_TEXT * 2)
+  .refine((s) => Array.from(s).length <= MUSIC_MAX_TEXT, { message: 'too long' })
+
+/** A raster image as whole base64: no SVG (it can carry script), nothing that is not base64. Linear. */
+const DATA_ARTWORK_RE = /^data:image\/(?:jpeg|png|webp|gif|avif);base64,[A-Za-z0-9+/]*={0,2}$/
+
+/** An `https:` URL, or a page's own raster image as a `data:` URL; anything else is refused. */
+const MusicArtwork = z.union([
+  z
+    .string()
+    .max(MUSIC_MAX_HTTPS_ARTWORK)
+    .refine((s) => {
+      if (!s.startsWith('https://')) return false
+      try {
+        return new URL(s).protocol === 'https:'
+      } catch {
+        return false
+      }
+    }, { message: 'not an https URL' }),
+  z.string().max(MUSIC_MAX_DATA_ARTWORK).regex(DATA_ARTWORK_RE),
+])
+
+/** Seconds into or of a track; null when the page does not say (a live stream, no position state). */
+const MusicSeconds = z.number().finite().min(0).nullable()
+
+/**
+ * The track the extension shows on the Edge: the one tab it chose (companion/lib/music.js
+ * `chooseShown`), `startedAt` when its current stretch of playback began, `readAt` when its
+ * position was read (ms since the epoch), `rate` its playback rate, `actions` what its page handles.
+ */
+export const MusicTrackSchema = z.strictObject({
+  tabId: TabId,
+  startedAt: Stamp,
+  host: z.string().max(253),
+  title: MusicText,
+  artist: MusicText,
+  album: MusicText,
+  artwork: MusicArtwork.nullable(),
+  playing: z.boolean(),
+  position: MusicSeconds,
+  duration: MusicSeconds,
+  rate: z.number().gt(0).max(16),
+  readAt: Stamp,
+  actions: z.array(z.enum(MUSIC_ACTIONS)).max(MUSIC_ACTIONS.length),
+})
+export type MusicTrack = z.infer<typeof MusicTrackSchema>
+
 export const ExtensionMessageSchema = z.discriminatedUnion('type', [
   // The first message of a socket: which record to prove, and the nonce to prove it on.
   z.strictObject({ type: z.literal('challenge'), deviceId: Id, nonce: z.string().regex(NONCE_RE) }),
@@ -389,6 +458,8 @@ export const ExtensionMessageSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('dev.tabs'), tabs: z.array(DevTabSchema).max(MAX_DEV_TABS) }),
   // Keeps the extension's service worker awake while a dev tab is open.
   z.strictObject({ type: z.literal('ping') }),
+  // Fremmusic: the track the Edge shows now, replacing the last; null when there is none.
+  z.strictObject({ type: z.literal('music.state'), track: MusicTrackSchema.nullable() }),
   // The answer to a `dev.report.ask`: the tab's bug report, as plain text.
   z.strictObject({ type: z.literal('dev.report'), id: Id, tabId: TabId, text: z.string().max(REPORT_MAX) }),
   // The answer to a `dev.open.ask`: whether the dev server answered the open-in-editor request.
@@ -423,8 +494,10 @@ export type ServerMessage =
    * before then reads it. `fremdev` (`labs.fremdev`) is present only on a server that speaks
    * Fremdev, and the extension sends no Fremdev message to a server that leaves it out.
    * `shotView`: this server takes `dev.shot`; an extension sends none to one that does not say so.
+   * `fremmusic`: this server takes `music.state` (always, no switch); an extension sends none to one
+   * that leaves it out.
    */
-  | { type: 'ready'; protocol: number; modules?: { fremplay: boolean; fremdev?: boolean; shotView?: boolean } }
+  | { type: 'ready'; protocol: number; modules?: { fremplay: boolean; fremdev?: boolean; shotView?: boolean; fremmusic?: boolean } }
   | { type: 'tab.accepted'; sessionId: string }
   | { type: 'tab.refused'; sessionId: string; reason: 'noWidget' | 'protocol' }
   /** One receiver's offer named more than this Mac: that receiver gets no video, the share goes on. */
@@ -448,6 +521,11 @@ export type ServerMessage =
    * own origin and its own copy of the entry, and answers a `dev.open.done` with this `id`.
    */
   | { type: 'dev.open.ask'; id: string; tabId: number; entryId: number }
+  /**
+   * The Edge drives the shown music tab: one of its page's actions, `seek` with `position` in
+   * seconds, or `focus` to bring the tab to the front.
+   */
+  | { type: 'music.command'; tabId: number; action: MusicAction | 'focus'; position?: number }
 
 /** The JSON of a message within the size limit; undefined when over it or not JSON. */
 function readJson(raw: string): unknown {
@@ -470,17 +548,22 @@ export function parseExtensionMessage(raw: string): ExtensionMessage | null {
 /** Fremdev's messages: after hello, one that fails its schema costs itself, never the socket. */
 const DEV_MESSAGE_TYPES: ReadonlySet<unknown> = new Set(['dev.tabs', 'modules', 'ping', 'dev.report', 'dev.open.done', 'dev.shot'])
 
+/** Fremmusic's messages: likewise, a `music.state` that fails its schema is dropped whole, the socket kept. */
+export const MUSIC_MESSAGE_TYPES: ReadonlySet<unknown> = new Set(['music.state'])
+
 /** A `dev.tabs` whose rows are judged one by one. */
 const DevTabsEnvelope = z.strictObject({ type: z.literal('dev.tabs'), tabs: z.array(z.unknown()).max(MAX_DEV_TABS) })
 
 /**
- * What a message after hello comes to. `msg` null: a Fremdev message that did not parse, dropped
- * whole. `dropped`: how many dev rows (or messages) were left out, for a debug line that carries
- * none of their content. Null, as with `parseExtensionMessage`: the socket is refused.
+ * What a message after hello comes to. `msg` null: a Fremdev or Fremmusic message that did not
+ * parse, dropped whole. `dropped`: how many dev rows (or messages) were left out, for a debug line
+ * that carries none of their content. Null, as with `parseExtensionMessage`: the socket is refused.
  *
- * Fremdev's messages never cost the socket: it also carries Fremplay's share, and a row the server
- * cannot read (an extension newer than it, or a bound one side has wrong) would otherwise close it,
- * and the extension reconnect and send the same row again. Every other message stays strict.
+ * Fremdev's and Fremmusic's messages never cost the socket: it also carries Fremplay's share, and a
+ * row or a track the server cannot read (an extension newer than it, a page's garbage, or a bound
+ * one side has wrong) would otherwise close it, and the extension reconnect and send the same one
+ * again. A `music.state` carries one track, so the message is the unit dropped. Every other message
+ * stays strict.
  */
 export function parseAfterHello(raw: string): { msg: ExtensionMessage | null; dropped: number } | null {
   const json = readJson(raw)
@@ -488,7 +571,7 @@ export function parseAfterHello(raw: string): { msg: ExtensionMessage | null; dr
   const parsed = ExtensionMessageSchema.safeParse(json)
   if (parsed.success) return { msg: parsed.data, dropped: 0 }
   const type = typeof json === 'object' && json !== null ? (json as { type?: unknown }).type : undefined
-  if (!DEV_MESSAGE_TYPES.has(type)) return null
+  if (!DEV_MESSAGE_TYPES.has(type) && !MUSIC_MESSAGE_TYPES.has(type)) return null
   if (type !== 'dev.tabs') return { msg: null, dropped: 1 }
   const envelope = DevTabsEnvelope.safeParse(json)
   if (!envelope.success) return { msg: null, dropped: 1 }

@@ -1,14 +1,15 @@
-// The toolbar popup: the Fremkit header with the link state, the Fremplay and Fremdev cards,
+// The toolbar popup: the Fremkit header with the link state, the Fremplay, Fremdev and Fremmusic cards,
 // and the pairing view while the browser is not linked. Everything it shows comes from
 // chrome.storage, which the worker writes; it asks the worker to act and re-renders on changes.
 
 import { localize, t } from './i18n.js'
 import { browserName } from './lib/browser.js'
-import { BUILTIN_PERMISSION_ORIGINS, parsePattern } from './lib/devhosts.js'
+import { BUILTIN_PERMISSION_ORIGINS, isFremkitUrl, parsePattern } from './lib/devhosts.js'
 import { homePath } from './lib/devlog.js'
 import { clearBeforeCapture, dataUrlBlob, thumbOf } from './lib/devshot.js'
 import { dismissShotOverlay } from './lib/shotview.js'
 import { fremplayBlocked, shareErrorKey } from './lib/errors.js'
+import { hostOfUrl, matchesHost, parseMusicHost } from './lib/musichosts.js'
 import { cleanFrames, embeddedPlayer, pickVideo, survey } from './lib/video.js'
 
 localize()
@@ -69,6 +70,19 @@ const COPY_SHOWN_MS = 2_000
 const shotCopied = new Map()
 const shotTimers = new Map()
 
+/** What the popup found in the tab for Fremmusic: null until it looked, else `{ media, title, artist, playing }`. */
+let music = null
+/**
+ * Whether the tab's exact host origins were granted when the popup opened (null: not known). Read
+ * then, not at the click: a cold worker answering `expectMusicGrant` after a fast Allow would read
+ * them granted already, and list the host as not Fremmusic's to give back.
+ */
+let musicHeld = null
+/** Fremmusic is being switched, sent or listed. */
+let musicBusy = false
+/** The key of the error under Fremmusic's card, if any. */
+let musicError = null
+
 const hostOf = (url) => {
   try {
     return new URL(url).hostname
@@ -97,6 +111,58 @@ async function inspectTab() {
     }
   }
   video.checked = true
+}
+
+/**
+ * Fremmusic's look at the tab, run once in its top frame (isolated world, which sees the page's media
+ * session and elements) with the popup's activeTab grant: the track's title and artist, whether it
+ * plays, and whether there is anything to show. Reads nothing else. Self-contained: it is serialised.
+ */
+function musicProbe() {
+  const clip = (v) => (typeof v === 'string' ? v.slice(0, 256) : '')
+  let title = ''
+  let artist = ''
+  let state = 'none'
+  let named = false
+  try {
+    const session = navigator.mediaSession
+    if (session) {
+      named = Boolean(session.metadata)
+      title = clip(session.metadata?.title)
+      artist = clip(session.metadata?.artist)
+      state = String(session.playbackState)
+    }
+  } catch { /* no media session here */ }
+  let playing = false
+  let played = false
+  try {
+    for (const m of document.querySelectorAll('audio, video')) {
+      if (m.ended) continue
+      if (!m.paused) playing = true
+      if (!m.paused || m.currentTime > 0) played = true
+    }
+  } catch { /* the page is going away */ }
+  return { title, artist, playing: playing || state === 'playing', media: named || played || state === 'playing' }
+}
+
+async function inspectMusic() {
+  // Set once the look is over, so the card does not say "no music" while it is under way.
+  let found = { media: false, title: '', artist: '', playing: false }
+  // Incognito tabs and Fremkit's own pages are never followed: not even looked at.
+  if (Number.isInteger(tab?.id) && tab.id >= 0 && !tab.incognito && !isFremkitUrl(tab.url)) {
+    try {
+      const [probe] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: musicProbe })
+      const r = probe?.result
+      // The page wrote these strings: clipped again here, and only ever shown as text.
+      const text = (v) => (typeof v === 'string' ? v.slice(0, 256) : '')
+      if (r && typeof r === 'object') found = { media: r.media === true, title: text(r.title), artist: text(r.artist), playing: r.playing === true }
+    } catch {
+      // chrome:// pages, the Web Store, the PDF viewer…: nothing to show.
+    }
+    const host = musicHost()
+    if (host) musicHeld = await chrome.permissions.contains({ origins: host.permissions }).catch(() => null)
+  }
+  music = found
 }
 
 /** Linked as far as the popup shows it: a token the server has not said is removed (worker `removed`). */
@@ -320,6 +386,52 @@ function renderFremdev() {
   $('fremdeverror').textContent = fremdevError ? t(fremdevError) : ''
 }
 
+const fremmusicOn = () => local.fremmusic?.on !== false
+
+/** The listed music hosts' patterns (lib/musichosts.js `{ pattern, owned }`). */
+const musicPatterns = () =>
+  (Array.isArray(local.fremmusic?.hosts) ? local.fremmusic.hosts : []).map((h) => h?.pattern).filter((p) => typeof p === 'string')
+
+/** The tab's exact host as a music host (`{ pattern, permissions }`), or null when it cannot be listed. */
+const musicHost = () => (tab && !tab.incognito ? parseMusicHost(hostOfUrl(tab.url) ?? '') : null)
+
+function renderFremmusic() {
+  const on = fremmusicOn()
+  // Only a `false` says this Fremkit lacks Fremmusic; nothing stored yet is not a no.
+  const outdated = session.fremmusicSupport === false
+  const sw = $('fremmusicswitch')
+  sw.setAttribute('aria-checked', String(on))
+  // Greyed while this Fremkit cannot take it, but only while off: left on, it must still turn off
+  // from here (its scripts stay registered on the listed sites until then).
+  sw.disabled = musicBusy || (outdated && !on)
+  $('fremmusicicon').classList.toggle('on', on && !outdated)
+
+  const looked = on && !outdated && music !== null
+  const media = looked && music.media
+  const followed = Number.isInteger(tab?.id) ? (session.fremmusicTabs?.[String(tab.id)] ?? null) : null
+  $('fremmusictrack').hidden = !media
+  $('fremmusictitle').textContent = media ? music.title || tab?.title || '' : ''
+  $('fremmusicartist').textContent = media ? music.artist : ''
+  $('fremmusicartist').hidden = !media || !music.artist
+  const playing = media && music.playing
+  $('fremmusicstate').className = playing ? 'playing' : 'paused'
+  $('fremmusicstate').setAttribute('aria-label', t(playing ? 'fremmusicPlaying' : 'fremmusicPaused'))
+
+  const host = musicHost()
+  // Fremkit's own pages (the admin open in this browser) are never sent, whatever they play.
+  const own = isFremkitUrl(tab?.url)
+  $('fremmusicsend').hidden = !media || own || Boolean(followed)
+  $('fremmusicsend').disabled = musicBusy
+  $('fremmusicalways').hidden = !media || own || !host || matchesHost(tab?.url, musicPatterns())
+  $('fremmusicalways').disabled = musicBusy
+
+  const note = outdated ? 'fremmusicUpdate' : !looked ? null : !media ? 'fremmusicNoMedia' : followed?.manual === true ? 'fremmusicReloadHint' : null
+  $('fremmusicnote').hidden = !note
+  $('fremmusicnote').textContent = note ? t(note) : ''
+  $('fremmusicerror').hidden = !musicError
+  $('fremmusicerror').textContent = musicError ? t(musicError) : ''
+}
+
 function render() {
   const paired = isPaired()
   renderLink()
@@ -328,6 +440,7 @@ function render() {
   if (paired) {
     renderFremplay()
     renderFremdev()
+    renderFremmusic()
   } else renderPairing()
 }
 
@@ -400,6 +513,72 @@ $('fremdevswitch').addEventListener('click', () => {
     })
 })
 
+$('fremmusicswitch').addEventListener('click', async () => {
+  if (musicBusy) return
+  const on = fremmusicOn()
+  musicBusy = true
+  musicError = null
+  render()
+  // Off keeps the list and its grants, as Fremdev does; nothing is asked of Chrome either way.
+  const res = await (on ? ask('fremmusicOff') : ask('fremmusicOn'))
+  if (!res?.ok) musicError = 'fremmusicFailed'
+  // Turned on from here: the popup's activeTab grant still lets it look at the tab.
+  else if (!on && music === null) await inspectMusic()
+  musicBusy = false
+  render()
+})
+
+$('fremmusicsend').addEventListener('click', async () => {
+  if (musicBusy || !Number.isInteger(tab?.id)) return
+  musicBusy = true
+  musicError = null
+  render()
+  // This click is the activeTab grant the worker injects with; it probes the tab again itself.
+  const res = await ask('fremmusicSend', { tabId: tab.id })
+  if (res === 'nomedia') music = { media: false, title: '', artist: '', playing: false }
+  else if (res !== 'ok') musicError = 'fremmusicFailed'
+  musicBusy = false
+  render()
+})
+
+$('fremmusicalways').addEventListener('click', () => {
+  const host = musicHost()
+  if (musicBusy || !host || !Number.isInteger(tab?.id)) return
+  musicError = null
+  // Chrome's prompt may close this popup before it can say `fremmusicAlways`: the worker is told
+  // first, with `owned` as the popup read it when it opened (the worker reads it itself only when
+  // the popup could not), and lists the host when the grant lands (fremmusic.js `expectGrant`).
+  // Said again from here when the popup is still open: the worker lists it once, with that `owned`.
+  ask('expectMusicGrant', typeof musicHeld === 'boolean' ? { tabId: tab.id, owned: !musicHeld } : { tabId: tab.id })
+  // The tab's exact host, http and https, never a wildcard. Both calls go out in this task, `contains`
+  // first: Chrome answers them in order, so `had` is the state before this request, and the request
+  // is still within the click. `owned` (not granted before) is what lets Remove give them back; it
+  // only counts when the worker missed the announcement.
+  const origins = host.permissions
+  const had = chrome.permissions.contains({ origins })
+  const asked = chrome.permissions.request({ origins })
+  musicBusy = true
+  render()
+  Promise.all([had, asked])
+    .then(
+      async ([held, granted]) => {
+        if (!granted) {
+          musicError = 'fremmusicNeedsAccess'
+          // Refused: the worker forgets the announcement, so no later grant lists this host.
+          ask('cancelMusicGrant', { tabId: tab.id })
+        } else if (!(await ask('fremmusicAlways', { tabId: tab.id, owned: !held }))?.ok) musicError = 'fremmusicFailed'
+      },
+      () => {
+        musicError = 'fremmusicNeedsAccess'
+        ask('cancelMusicGrant', { tabId: tab.id })
+      },
+    )
+    .finally(() => {
+      musicBusy = false
+      render()
+    })
+})
+
 $('stop').addEventListener('click', async () => {
   busy = true
   render()
@@ -456,7 +635,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
     ask('seen')
   }
   // Just paired: look at the tab for the menu.
-  if (area === 'local' && changes.token?.newValue && !changes.token.oldValue) inspectTab().then(render)
+  if (area === 'local' && changes.token?.newValue && !changes.token.oldValue) {
+    inspectTab().then(render)
+    if (fremmusicOn()) inspectMusic().then(render)
+  }
   render()
 })
 
@@ -475,7 +657,8 @@ async function main() {
   const commands = await chrome.commands.getAll()
   renderShortcut(commands.find((c) => c.name === 'fremplay-toggle')?.shortcut)
   if (isPaired()) {
-    await inspectTab()
+    // Fremmusic looks only while it is on.
+    await Promise.all([inspectTab(), fremmusicOn() ? inspectMusic() : null])
     render()
   }
 }

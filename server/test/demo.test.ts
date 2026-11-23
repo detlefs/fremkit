@@ -63,6 +63,12 @@ vi.mock('../src/companion/servers/provider.js', async (orig) => ({ ...(await ori
 vi.mock('../src/brightness/provider.js', async (orig) => ({ ...(await orig<object>()), createBrightnessProvider: spy('brightness') }))
 vi.mock('../src/providers/calendar.js', async (orig) => ({ ...(await orig<object>()), createCalendarProvider: spy('calendar') }))
 vi.mock('../src/apps/icons.js', async (orig) => ({ ...(await orig<object>()), AppIcons: spy('app-icons') }))
+/** The real network's other door, beside the DNS lookups in `lookups`: a demo's cover cache goes through neither. */
+const fetched = vi.hoisted(() => [] as string[])
+vi.mock('../src/net/pinned.js', async (orig) => ({
+  ...(await orig<object>()),
+  publicFetch: async (input: string | URL) => { fetched.push(String(input)); throw new Error('the real network, in a test') },
+}))
 vi.mock('../src/secrets/keychain.js', async (orig) => ({ ...(await orig<object>()), KeychainSecretStore: spy('keychain') }))
 
 const { buildApp } = await import('../src/app.js')
@@ -128,6 +134,35 @@ describe('demo mode', () => {
     await expect(demoImageClipboard.writeJpeg(Buffer.from([0xff, 0xd8, 0xff]))).resolves.toBeUndefined()
   })
 
+  it('shows a fixed track on companion:music and fetches no cover', async () => {
+    app = await demoApp()
+    const opts = companionOpts.at(-1)!
+    expect(opts.demo).toBe(true)
+    // A cover a browser might still name goes to the demo's network: neither `publicFetch` nor DNS.
+    const artwork = opts.artwork as import('../src/companion/artwork.js').ArtworkCache
+    fetched.length = 0
+    lookups.length = 0
+    await artwork.want('https://img.example.com/cover.jpg')
+    expect(artwork.get('https://img.example.com/cover.jpg')).toBeNull()
+    expect(fetched).toEqual([])
+    expect(lookups).toEqual([])
+  })
+
+  it('the network doors are live: a real cover cache and a real GIF store go through them', async () => {
+    const { createArtworkCache } = await import('../src/companion/artwork.js')
+    const { GifStore } = await import('../src/gifs/store.js')
+    lookups.length = 0
+    fetched.length = 0
+    // Address literals: judged without a DNS query, so this test needs no network either.
+    await createArtworkCache().want('https://192.0.2.1/cover.jpg')
+    await new GifStore({ dataDir: join(tmpdir(), 'fremkit-demo-unused') }).ensureCached('https://198.51.100.1/a.gif').catch(() => {})
+    expect(lookups).toEqual(['192.0.2.1', '198.51.100.1'])
+    // Past the lookup, the cover cache's fetch is `publicFetch`.
+    fetched.length = 0
+    await createArtworkCache({ isPrivate: async () => false }).want('https://img.example.com/cover.jpg')
+    expect(fetched).toEqual(['https://img.example.com/cover.jpg'])
+  })
+
   it('the spies are live: a normal build trips them', async () => {
     dir = await mkdtemp(join(tmpdir(), 'fremkit-demo-test-'))
     await expect(buildApp({ accessToken: null, dataDir: join(dir, 'data'), widgetsDir: WIDGETS, devicesPort: 0 })).rejects.toThrow(/real provider constructed/)
@@ -162,7 +197,13 @@ describe('demo mode', () => {
   it('publishes on every channel a built-in widget subscribes to, without an error', async () => {
     const config = ConfigSchema.parse(demoConfig())
     const providers = createDemoProviders({ config: () => config })
-    const channels = new Set(providers.map((p) => p.channel))
+    // The channels the demo app really serves: the demo providers, and those `createCompanion`
+    // registers in every mode (`companion`, and the music ones acting out a demo track). Read from
+    // the app's own registry, so a demo wiring that drops one fails here.
+    app = await demoApp()
+    const registry = companionOpts.at(-1)!.registry as import('../src/providers/registry.js').ProviderRegistry
+    const channels = new Set(registry.channels())
+    for (const p of providers) expect(channels, p.channel).toContain(p.channel)
     const { readdir } = await import('node:fs/promises')
     for (const id of await widgetFolders(readdir)) {
       const manifest = JSON.parse(await readFile(join(WIDGETS, id, 'manifest.json'), 'utf8')) as { subscriptions?: string[]; commands?: string[] }

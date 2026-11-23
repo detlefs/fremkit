@@ -10,6 +10,30 @@ Anything that changes what the dashboard, the admin or a widget can do gets a li
 (`package.json`, `server/package.json`, `ui/package.json`, `server/src/version.ts`) and is
 tagged `vX.Y.Z`.
 
+## Unreleased
+
+### Added
+
+- **Fremmusic: a browser tab's music on the Edge.**
+  - A new widget shows what a music tab is playing: the cover, the title, the artist and album, a progress bar you can tap to seek, and previous, play or pause and next.
+  - It reads the page's media session, or failing that its playing audio or video element, so it works on YouTube Music, Spotify on the web, Deezer, SoundCloud, a radio…
+  - A tap on the cover brings the tab forward.
+  - In the bar it shows the cover, the title and the play or pause button (only its state on a thin bar).
+  - When several tabs play, the Edge shows the one that started last, whichever linked browser it is in.
+  - No sound leaves the browser, and only the shown track's details reach Fremkit.
+  - Fremkit downloads the cover from the address the page gave for it (https only, never a private address; up to 3 redirects), once while it stays among the last 16 covers.
+  - It needs Fremkit Companion 0.3.0.
+  - On a paired iPad or Android tablet it says it only shows on the Mac's Edge.
+- **Fremkit Companion 0.3.0: Fremmusic in the extension.**
+  - The popup gains a Fremmusic card.
+  - On a tab that plays, **Show on the Edge** sends it with no new permission, until the tab reloads or goes to another page.
+  - **Always show this site** asks Chrome for that one site, and its tabs then show on their own.
+  - The extension's options page lists those music sites, where you can add or remove one.
+  - Removing a site gives back only the access Fremmusic itself asked for.
+  - Private (incognito) tabs are never followed, and a tab Fremplay is sharing is never shown.
+  - The extension asks for no new permission at install.
+  - With an older Fremkit, Fremplay and Fremdev keep working, and the popup says to update Fremkit for Fremmusic.
+
 ## 0.5.3 — 2026-11-21
 
 ### Added

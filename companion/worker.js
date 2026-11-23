@@ -1,14 +1,15 @@
 // The extension's service worker: pairing, the socket to Fremkit, Fremplay's share (which tab, which
 // frame, its meta), the page controls, the shortcut and the badge. Fremdev (the dev tabs) lives in
-// fremdev.js; this file only carries it over the socket. The offscreen document holds the
-// capture and the peers; it ticks this worker every second, which keeps it alive while sharing and
-// wakes it again if Chrome stopped it.
+// fremdev.js and Fremmusic (the music tabs) in fremmusic.js; this file only carries them over the
+// socket. The offscreen document holds the capture and the peers; it ticks this worker every
+// second, which keeps it alive while sharing and wakes it again if Chrome stopped it.
 //
 // What must survive the worker being stopped is in chrome.storage: the install id, the token and a
 // pairing waiting for its code in `local`; the share and the link state in `session`.
 
 import { browserName } from './lib/browser.js'
 import { createFremdev } from './fremdev.js'
+import { createFremmusic } from './fremmusic.js'
 import { clearBeforeCapture, isThumb, shootTab, shotFeedback, thumbOf } from './lib/devshot.js'
 import { dismissShotOverlay, shotOverlay } from './lib/shotview.js'
 import { handshake } from './lib/handshake.js'
@@ -65,7 +66,11 @@ const ready = (async () => {
   Object.assign(session, await chrome.storage.session.get(Object.keys(session)))
   if (!local.installId) await saveLocal({ installId: crypto.randomUUID() })
   // A share without its offscreen document did not survive whatever stopped the worker.
-  if (session.share && !(await hasOffscreen())) await saveSession({ share: null })
+  if (session.share && !(await hasOffscreen())) {
+    await saveSession({ share: null })
+    // The tab it named may be Fremmusic's to show again.
+    fremmusic.recheck()
+  }
   // And a document left without a share (the worker stopped mid-start) holds a capture nobody sees.
   if (!session.share && (await hasOffscreen())) await chrome.offscreen.closeDocument().catch(() => undefined)
   // A token without its device id cannot open the socket's handshake: pair again. Only an install
@@ -260,11 +265,17 @@ let presenceUntil = 0
 let idleTimer = null
 const readyWaiters = new Set()
 
-/** The socket is wanted while sharing, while Fremdev watches a dev tab, and for a while after the popup opened. */
+/**
+ * The socket is wanted while sharing, while Fremdev watches a dev tab, while Fremmusic follows a tab
+ * with a track, and for a while after the popup opened.
+ */
 const wanted = () =>
-  Boolean(local.token) && (Boolean(session.share) || fremdev.active() || Date.now() < presenceUntil)
+  Boolean(local.token) && (Boolean(session.share) || fremdev.active() || fremmusic.active() || Date.now() < presenceUntil)
 
-/** Only Fremdev wants the socket: its attempts leave the link state, and so the badge, alone. */
+/**
+ * Only Fremdev or Fremmusic wants the socket: their attempts leave the link state, and so the badge,
+ * alone (Fremmusic follows Fremdev's reconnection rules).
+ */
 const quiet = () => onlyFremdev(session.share, presenceUntil, Date.now())
 
 function stayFor(ms) {
@@ -280,7 +291,7 @@ function armIdle() {
     if (!wanted()) closeSocket()
     // Still wanted by the presence window alone: look again when it ends. A share re-arms this
     // when it ends (`endShare`), and Fremdev when it stops watching, so neither needs a timer.
-    else if (!session.share && !fremdev.active()) armIdle()
+    else if (!session.share && !fremdev.active() && !fremmusic.active()) armIdle()
   }, idleDelay(presenceUntil, Date.now()))
 }
 
@@ -311,7 +322,7 @@ function connect() {
     hello: () => {
       const share = session.share
       // `modules` is for a server that speaks Fremdev; Fremkit 0.5.0's hello drops the key unread.
-      return protocol.hello(local.token, local.installId, share?.accepted ? share : undefined, fremdev.modules())
+      return protocol.hello(local.token, local.installId, share?.accepted ? share : undefined, allModules())
     },
     onImpostor: () => impostor(socket),
   })
@@ -335,6 +346,7 @@ function connect() {
     ws = null
     greeted = false
     fremdev.socketClosed()
+    fremmusic.socketClosed()
     const outcome = closeOutcome(event.code, { proven: opening.proven, greeted: wasGreeted })
     // The proven server says the record this token named is gone.
     if (outcome === 'revoked') {
@@ -370,6 +382,7 @@ function impostor(socket) {
   ws = null
   greeted = false
   fremdev.socketClosed()
+  fremmusic.socketClosed()
   try {
     socket.close(1000)
   } catch { /* already closed */ }
@@ -444,7 +457,10 @@ function closeSocket() {
   const socket = ws
   ws = null
   greeted = false
-  if (socket) fremdev.socketClosed()
+  if (socket) {
+    fremdev.socketClosed()
+    fremmusic.socketClosed()
+  }
   try {
     socket?.close(1000)
   } catch { /* already closed */ }
@@ -506,7 +522,32 @@ function fremdevWantsSocket({ relearn = false } = {}) {
   // A relearning socket is closed once its `ready` is heard (Fremdev calls back, nothing wants it).
 }
 
-const fremdev = createFremdev({ send, wantSocket: (opts) => void ready.then(() => fremdevWantsSocket(opts)) })
+const fremdev = createFremdev({
+  send,
+  wantSocket: (opts) => void ready.then(() => fremdevWantsSocket(opts)),
+  // Fremdev's own re-announce of the modules carries Fremmusic's too: the list replaces the last.
+  extraModules: () => fremmusic.modules(),
+})
+
+// --- Fremmusic --------------------------------------------------------------------------------
+
+/**
+ * Fremmusic wants the socket on the same terms as Fremdev (docs/companion.md, Reconnection): at most
+ * one attempt per FREMDEV_RETRY_MS, quiet on the badge, kept alive by its own 20 s ping.
+ */
+const fremmusic = createFremmusic({
+  send,
+  wantSocket: () => void ready.then(() => fremdevWantsSocket()),
+  fremplayTabId: () => session.share?.tabId ?? null,
+})
+
+/** Every module this install runs now, for `hello` and for the `modules` re-announce. */
+const allModules = () => [...fremdev.modules(), ...fremmusic.modules()]
+
+/** Fremmusic switched: the modules said again, on a socket whose server takes them (Fremdev's `yes`). */
+function announceModules() {
+  if (fremdev.canSend()) send(protocol.modulesMsg(allModules()))
+}
 
 // --- Fremplay ---------------------------------------------------------------------------------
 
@@ -523,6 +564,7 @@ async function onServerMessage(msg) {
       // flush or a ping in the meantime must not go out on the last socket's answer.
       fremdevProbe.heard(fremdevSupport(msg))
       fremdev.onReady(msg)
+      fremmusic.onReady(msg)
       // A proven server greeted this token: an unproven 4401 before was not its word.
       if (local.revoked) await saveLocal({ revoked: false })
       // Whether Fremkit has Fremplay on, for the popup to say before a click: a 0.5.0 server's
@@ -581,6 +623,8 @@ async function onServerMessage(msg) {
       return
     case 'tab.control':
       return onControl(msg)
+    case 'music.command':
+      return fremmusic.onServer(msg)
     case 'dev.focus':
     case 'dev.clear':
     case 'dev.reload':
@@ -756,6 +800,8 @@ async function startShare(tabId, { fromShortcut }, seen) {
   const decision = new Promise((resolve) => decisions.set(share.sessionId, resolve))
   await saveSession({ share, lastError: null })
   paintBadge()
+  // The tab Fremplay shares is never the one Fremmusic shows.
+  fremmusic.recheck()
   if (greeted) send(protocol.started(share.sessionId, share.meta))
   // Otherwise `ready` announces it.
 
@@ -780,6 +826,7 @@ async function endShare({ notify, error = null }) {
   if (!share) return
   if (notify) send(protocol.stopped(share.sessionId))
   await saveSession({ share: null, ...(error ? { lastError: error } : {}) })
+  fremmusic.recheck()
   decide(share.sessionId, { ok: false, error: error ?? 'failed' })
   paintBadge()
   await toOffscreen('stop')
@@ -907,7 +954,8 @@ function showShot(tabId, thumb) {
 }
 
 // The shared tab navigates: stop cropping the old rectangle out of the new page (lib/navigation.js).
-chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  void fremmusic.onTabUpdated(tabId, changeInfo, tab)
   await ready
   const share = session.share
   if (!navigationClearsRect(share, tabId, changeInfo)) return
@@ -917,6 +965,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
 })
 
 chrome.tabs.onRemoved.addListener(async (tabId) => {
+  void fremmusic.onTabRemoved(tabId)
   await ready
   if (session.share?.tabId === tabId) await endShare({ notify: true })
 })
@@ -942,6 +991,9 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   // The one message from a page: Fremdev's relay. fremdev.js checks the sender is our content
   // script in a dev tab's top frame, and rebuilds the event from its kind and text.
   if (msg?.target === 'worker' && msg.type === 'dev.event') return void fremdev.onPageEvent(msg, sender)
+  // Fremmusic's relay: fremmusic.js takes the tab, the frame and incognito from Chrome's sender, and
+  // bounds the report (lib/music.js normalizeTrack).
+  if (msg?.target === 'worker' && msg.type === 'music.event') return void fremmusic.onPageEvent(msg, sender)
   if (!isOwnContext(sender, OWN) || msg?.target !== 'worker') return
   const reply = (promise) => {
     promise.then(respond, (e) => respond({ ok: false, error: 'failed', detail: String(e?.message ?? e) }))
@@ -998,6 +1050,25 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
         await showShot(msg.tabId, msg.thumb)
         return { ok: true }
       }))
+    // Fremmusic's switch, its list of sites edited (options page), and the popup's two actions on
+    // the current tab. `fremmusicAlways` comes once the popup holds the host's permission; `owned`
+    // says the popup asked Chrome for origins that were not granted before.
+    case 'fremmusicOn':
+      return reply(fremmusic.on().then(() => (announceModules(), { ok: true })))
+    case 'fremmusicOff':
+      return reply(fremmusic.off().then(() => (announceModules(), { ok: true })))
+    case 'fremmusicHosts':
+      return reply(fremmusic.hostsChanged().then(() => ({ ok: true })))
+    case 'fremmusicSend':
+      return reply(fremmusic.sendTab(msg.tabId))
+    case 'fremmusicAlways':
+      return reply(fremmusic.alwaysShow(msg.tabId, msg.owned === true).then((ok) => ({ ok })))
+    // The popup is about to ask Chrome for the tab's host; the prompt may close it before `fremmusicAlways`.
+    case 'expectMusicGrant':
+      return reply(fremmusic.expectGrant(msg.tabId, msg.owned).then(() => ({ ok: true })))
+    // Chrome's prompt was refused while the popup was still open.
+    case 'cancelMusicGrant':
+      return reply(fremmusic.cancelGrant(msg.tabId).then(() => ({ ok: true })))
     // The popup's Copy report: the text comes back, the popup writes the clipboard within its click.
     case 'fremdevReport':
       return reply(fremdev.report(msg.tabId, msg.stack === true).then((text) => (text === null ? { ok: false } : { ok: true, text })))

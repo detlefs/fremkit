@@ -39,11 +39,11 @@ The name is the Fremen survival kit from *Dune*.
   *from the registry*, meeting controls, CleanShot X actions, Azure DevOps builds, GitHub
   notifications and Actions, a Bambu Lab printer, Homey devices and flows, a Synology NAS, Codex
   sessions and limits, Docker containers, an Elgato Key Light.
-  Twenty-four ship with Fremkit; the rest are one press away in the admin.
+  Twenty-five ship with Fremkit; the rest are one press away in the admin.
 - **An iPad app**, [on the App Store](https://apps.apple.com/app/id6824504862), that shows a screen
   of the dashboard from your Mac over the local network, paired by QR code and revocable from the
   admin. See [docs/devices.md](docs/devices.md).
-- **A browser extension** — *Fremkit Companion*, [on the Chrome Web Store](https://chromewebstore.google.com/detail/fremkit-companion/lnckeodobpbbmfbdlpnegjpchgkehdlk), sends the video of a Chromium tab to the Fremplay widget on the Edge, with touch controls. See [docs/companion.md](docs/companion.md).
+- **A browser extension** — *Fremkit Companion*, [on the Chrome Web Store](https://chromewebstore.google.com/detail/fremkit-companion/lnckeodobpbbmfbdlpnegjpchgkehdlk), sends the video of a Chromium tab to the Fremplay widget on the Edge, with touch controls, and shows what a music tab is playing in the Fremmusic widget. See [docs/companion.md](docs/companion.md).
 - **Compact widgets** in the navigation bar, with a full-size popover on touch.
 - **Per-tile appearance** — background colour, opacity, background image, accent colour and how
   much of the tile the accent paints.
@@ -372,6 +372,7 @@ lines such as "Server: running" and "Touch: active".
 | `cpu` | CPU load and temperature | — | ● |
 | `disk` | Disk usage and available space | — | — |
 | `disk-map` | What fills the disk, as rings you drill into; long press shows it in Finder | — | ● |
+| `fremmusic` | What a Chrome music tab is playing, followed by the Fremkit Companion extension, with its controls | — | ● |
 | `fremplay` | The video of a Chrome tab, sent by the Fremkit Companion extension, with touch controls | — | ● |
 | `gif-board` | Favourite GIFs in groups; a touch copies one, ready to paste animated into a chat | Giphy, for its search only | ● |
 | `memory` | Memory usage, available RAM and swap | — | ● |
