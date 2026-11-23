@@ -14,6 +14,14 @@ tagged `vX.Y.Z`.
 
 ### Added
 
+- **The dashboard in a window on the Mac.**
+  - The menu bar **F** gains *Dashboard in a window*: your Edge's screen, with the same pages and widgets, in an ordinary window, for a Mac away from its Edge.
+  - The page is zoomed to the window, which keeps the page's proportions when you resize it.
+  - A two-finger swipe sideways on the trackpad turns the page anywhere in the window; up or down it scrolls inside a widget as before.
+  - The pointer is a round fingertip that shrinks while the button is down.
+  - It is a normal window, so a window manager can keep it in a drawer, and Fremkit is in ⌘Tab and the Dock while it is open.
+  - ⌘Q in front of that window closes the window and leaves Fremkit running; the menu bar's *Quit* still quits.
+  - It comes back where it was when Fremkit starts, until you close it.
 - **Fremmusic: a browser tab's music on the Edge.**
   - A new widget shows what a music tab is playing: the cover, the title, the artist and album, a progress bar you can tap to seek, and previous, play or pause and next.
   - It reads the page's media session, or failing that its playing audio or video element, so it works on YouTube Music, Spotify on the web, Deezer, SoundCloud, a radio…

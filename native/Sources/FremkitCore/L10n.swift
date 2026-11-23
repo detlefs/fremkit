@@ -48,6 +48,7 @@ public enum L10nKey: String, CaseIterable {
     // Status menu actions and toggles
     case openAdmin
     case openAdminInBrowser
+    case openDashboardWindow
     case reloadDashboard
     case hideDashboard
     case showDashboard
@@ -72,8 +73,11 @@ public enum L10nKey: String, CaseIterable {
 
     // Admin window and its menu bar
     case adminWindowTitle
+    case dashboardWindowTitle
     case menuHideFremkit
     case menuQuitFremkit
+    /// What ⌘Q says while the dashboard's window is in front: it closes that window only.
+    case menuCloseDashboardWindow
     case menuEdit
     case menuUndo
     case menuRedo
@@ -117,6 +121,7 @@ public enum L10n {
 
         .openAdmin: "Ouvrir l'admin",
         .openAdminInBrowser: "Admin dans le navigateur",
+        .openDashboardWindow: "Dashboard en fenêtre",
         .reloadDashboard: "Recharger le dashboard",
         .hideDashboard: "Masquer le dashboard",
         .showDashboard: "Afficher le dashboard",
@@ -137,8 +142,10 @@ public enum L10n {
         .brightnessAmbiguous: "Luminosité : écran non identifié avec certitude",
 
         .adminWindowTitle: "Fremkit — admin",
+        .dashboardWindowTitle: "Fremkit — dashboard",
         .menuHideFremkit: "Masquer Fremkit",
         .menuQuitFremkit: "Quitter Fremkit",
+        .menuCloseDashboardWindow: "Fermer la fenêtre du dashboard",
         .menuEdit: "Édition",
         .menuUndo: "Annuler",
         .menuRedo: "Rétablir",
@@ -180,6 +187,7 @@ public enum L10n {
 
         .openAdmin: "Open the admin",
         .openAdminInBrowser: "Admin in the browser",
+        .openDashboardWindow: "Dashboard in a window",
         .reloadDashboard: "Reload the dashboard",
         .hideDashboard: "Hide the dashboard",
         .showDashboard: "Show the dashboard",
@@ -200,8 +208,10 @@ public enum L10n {
         .brightnessAmbiguous: "Brightness: display not identified for sure",
 
         .adminWindowTitle: "Fremkit — admin",
+        .dashboardWindowTitle: "Fremkit — dashboard",
         .menuHideFremkit: "Hide Fremkit",
         .menuQuitFremkit: "Quit Fremkit",
+        .menuCloseDashboardWindow: "Close the dashboard window",
         .menuEdit: "Edit",
         .menuUndo: "Undo",
         .menuRedo: "Redo",

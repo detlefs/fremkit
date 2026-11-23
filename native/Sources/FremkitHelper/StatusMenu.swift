@@ -87,6 +87,7 @@ final class StatusMenu: NSObject {
 
     var onOpenAdmin: (() -> Void)?
     var onOpenAdminInBrowser: (() -> Void)?
+    var onOpenDashboardWindow: (() -> Void)?
     var onReload: (() -> Void)?
     var onToggleDashboard: (() -> Void)?
     var onToggleTouch: ((Bool) -> Void)?
@@ -187,6 +188,7 @@ final class StatusMenu: NSObject {
 
         menu.addItem(actionItem(L10n.string(.openAdmin), #selector(openAdmin)))
         menu.addItem(actionItem(L10n.string(.openAdminInBrowser), #selector(openAdminInBrowser)))
+        menu.addItem(actionItem(L10n.string(.openDashboardWindow), #selector(openDashboardWindow)))
         dashboardToggle.target = self
         dashboardToggle.action = #selector(toggleDashboard)
         menu.addItem(dashboardToggle)
@@ -293,6 +295,7 @@ final class StatusMenu: NSObject {
 
     @objc private func openAdmin() { onOpenAdmin?() }
     @objc private func openAdminInBrowser() { onOpenAdminInBrowser?() }
+    @objc private func openDashboardWindow() { onOpenDashboardWindow?() }
     @objc private func reload() { onReload?() }
     @objc private func toggleDashboard() { onToggleDashboard?() }
     @objc private func openLog() { onOpenLog?() }

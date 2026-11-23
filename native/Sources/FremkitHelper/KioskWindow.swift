@@ -188,6 +188,13 @@ final class KioskWindow: NSObject, WKNavigationDelegate {
         onVisibilityChange?()
     }
 
+    /// Keeps the dashboard on the Edge while the application is hidden. Set for a ⌘H pressed in
+    /// the dashboard's window on the Mac, which is meant for that window and not for the Edge.
+    var staysWhenAppHides: Bool {
+        get { !window.canHide }
+        set { window.canHide = !newValue }
+    }
+
     func applicationDidHide() {
         visibility.applicationDidHide()
         window.orderOut(nil)

@@ -22,8 +22,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The server's access secret: made at launch, presented by everything that talks to the server.
     private var access: ServerAccess?
     private var admin: AdminWindow?
+    /// The dashboard in an ordinary window on the Mac, for a Mac away from its Edge.
+    private var dashboardWindow: DashboardWindow?
     private let presence = AppPresence()
     private let mainMenu = MainMenu()
+    /// Set while the application is hidden by a ⌘H meant for the dashboard's window only.
+    private var hiddenLeavingTheKiosk = false
     private var server: ServerProcess?
     private var menu: StatusMenu?
     #if FREMKIT_SPARKLE
@@ -118,6 +122,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let adminURL = Self.parseURL(config.adminUrl, what: "adminUrl")
         admin = AdminWindow(url: adminURL, access: access, presence: presence, menu: mainMenu)
+        let dashboardWindow = DashboardWindow(kioskURL: Self.parseURL(config.url, what: "url"),
+                                              adminURL: adminURL,
+                                              display: CGSize(width: config.display.width, height: config.display.height),
+                                              access: access,
+                                              presence: presence)
+        dashboardWindow.onOpenAdmin = { [weak self] in self?.admin?.show() }
+        self.dashboardWindow = dashboardWindow
         wireMainMenu()
 
         let server = ServerProcess(config: config, access: access)
@@ -170,6 +181,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let queued = pendingActions
         pendingActions = []
         for action in queued { perform(action) }
+
+        // Back where it was, without taking the keyboard: the page fills in once the server is up.
+        if DashboardWindow.wasOpen { showDashboardWindow(activating: false) }
     }
 
     // MARK: - URL scheme
@@ -375,16 +389,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Display
 
     // Cmd-H temporarily hides the app without changing the user's dashboard preference.
-    func applicationDidHide(_ notification: Notification) { kiosk?.applicationDidHide() }
-    func applicationDidUnhide(_ notification: Notification) { kiosk?.applicationDidUnhide() }
+    func applicationDidHide(_ notification: Notification) {
+        if hiddenLeavingTheKiosk { return }
+        kiosk?.applicationDidHide()
+    }
+
+    func applicationDidUnhide(_ notification: Notification) {
+        if hiddenLeavingTheKiosk {
+            hiddenLeavingTheKiosk = false
+            kiosk?.staysWhenAppHides = false
+            return
+        }
+        kiosk?.applicationDidUnhide()
+    }
 
     // MARK: - Windows on the Mac
 
+    private func showDashboardWindow(activating: Bool = true) {
+        mainMenu.installIfNeeded()
+        dashboardWindow?.show(activating: activating)
+    }
+
     /// What ⌘R, ⌘Q and ⌘H do, which depends on the window in front.
     private func wireMainMenu() {
-        mainMenu.onReload = { [weak self] in self?.admin?.reloadAdmin() }
-        mainMenu.onQuit = { NSApp.terminate(nil) }
-        mainMenu.onHide = { NSApp.hide(nil) }
+        mainMenu.onReload = { [weak self] in
+            guard let self else { return }
+            if self.dashboardWindow?.isKey == true { self.dashboardWindow?.reload() }
+            else { self.admin?.reloadAdmin() }
+        }
+        // The dashboard's window is a panel one glances at and puts away, and ⌘Q is how a window
+        // is put away by reflex. Quitting here would take the Edge's dashboard and the server
+        // with it, so in front of that window ⌘Q closes it and says so in the menu; the status
+        // menu's Quit is still the way to quit.
+        mainMenu.onQuit = { [weak self] in
+            if self?.dashboardWindow?.isKey == true { self?.dashboardWindow?.close() }
+            else { NSApp.terminate(nil) }
+        }
+        mainMenu.quitTitle = { [weak self] in
+            L10n.string(self?.dashboardWindow?.isKey == true ? .menuCloseDashboardWindow : .menuQuitFremkit)
+        }
+        // Likewise ⌘H: hiding the application hides every window it has, the kiosk included,
+        // which is what it does from the admin. From the dashboard's window the Edge keeps its own.
+        mainMenu.onHide = { [weak self] in
+            if let self, self.dashboardWindow?.isKey == true, let kiosk = self.kiosk {
+                self.hiddenLeavingTheKiosk = true
+                kiosk.staysWhenAppHides = true
+            }
+            NSApp.hide(nil)
+        }
     }
 
     private func syncFences() {
@@ -411,6 +463,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // The admin window must never open where the kiosk is: the kiosk sits above the
             // status-bar level, so a window on that display is focused and invisible.
             admin?.kioskFrame = frame
+            dashboardWindow?.kioskFrame = frame
             if let kiosk {
                 kiosk.setEdgeFrame(edge)
             } else if let access {
@@ -423,6 +476,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         } else {
             admin?.kioskFrame = nil
+            dashboardWindow?.kioskFrame = nil
             kiosk?.setEdgeFrame(nil)
         }
         syncFences()
@@ -434,7 +488,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func serverDidChange(_ state: ServerState) {
         menu?.update { $0.server = state }
         // The dashboard may have failed to load while the port was dead; try again now.
-        if state == .running || state == .external { kiosk?.reload() }
+        if state == .running || state == .external {
+            kiosk?.reload()
+            dashboardWindow?.reload()
+        }
     }
 
     // MARK: - Menu
@@ -471,7 +528,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        menu.onReload = { [weak self] in self?.kiosk?.reload() }
+        menu.onOpenDashboardWindow = { [weak self] in self?.showDashboardWindow() }
+
+        menu.onReload = { [weak self] in
+            self?.kiosk?.reload()
+            self?.dashboardWindow?.reload()
+        }
 
         menu.onToggleTouch = { [weak self] on in
             guard let self else { return }
