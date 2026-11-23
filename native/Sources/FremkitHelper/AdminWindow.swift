@@ -23,6 +23,11 @@ final class AdminWindow: NSObject, NSWindowDelegate, WKUIDelegate, WKNavigationD
     private let url: URL
     /// Signs the web view in with a one-time link before a first load.
     private let access: ServerAccess
+    /// Makes the helper a regular application (Dock icon, Cmd+Tab) while the admin is open.
+    private let presence: AppPresence
+    /// The menu bar that gives the web view its standard key equivalents (Cmd+Z, Cmd+C…).
+    private let menu: MainMenu
+    private static let presenceName = "admin"
     /// Set after a refused page was retried once with a fresh sign-in, cleared by any other answer,
     /// so a server that keeps refusing shows its page instead of reloading for ever.
     private var retriedAfterRefusal = false
@@ -30,17 +35,22 @@ final class AdminWindow: NSObject, NSWindowDelegate, WKUIDelegate, WKNavigationD
     /// go. The kiosk covers it above the status-bar level, so the admin must never sit there.
     var kioskFrame: NSRect?
 
-    init(url: URL, access: ServerAccess) {
+    init(url: URL, access: ServerAccess, presence: AppPresence, menu: MainMenu) {
         self.url = url
         self.access = access
+        self.presence = presence
+        self.menu = menu
     }
+
+    /// Whether the admin is the window the keyboard goes to.
+    var isKey: Bool { window?.isKeyWindow == true }
 
     /// Shows the window, creating it on first use.
     func show() {
         // While the admin is open the helper behaves like a regular app (Dock icon, Cmd+Tab),
         // and an Edit menu gives the web view its standard key equivalents (Cmd+Z, Cmd+C…).
-        NSApp.setActivationPolicy(.regular)
-        installEditMenuIfNeeded()
+        presence.hold(Self.presenceName)
+        menu.installIfNeeded()
         if let window {
             // Checked on every open, not only at creation: the window remembers its frame across
             // launches, so one drag onto the Edge — or a display rearrangement — would otherwise
@@ -113,7 +123,7 @@ final class AdminWindow: NSObject, NSWindowDelegate, WKUIDelegate, WKNavigationD
     /// Reloads the admin page. Wired to Cmd+R and used when a hidden window is reopened. The
     /// session the web view holds is kept; a server that no longer knows it answers 401, and the
     /// navigation-response handler signs in again.
-    @objc func reloadAdmin() {
+    func reloadAdmin() {
         guard let webView else { return }
         if webView.url == nil { signInAndLoad() } else { webView.reload() }
     }
@@ -269,52 +279,8 @@ final class AdminWindow: NSObject, NSWindowDelegate, WKUIDelegate, WKNavigationD
     // is instant and does not reload the page.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         sender.orderOut(nil)
-        // Back to a menu-bar-only app once the admin is hidden.
-        NSApp.setActivationPolicy(.accessory)
+        // Back to a menu-bar-only app once the admin is hidden, unless another window holds it.
+        presence.release(Self.presenceName)
         return false
-    }
-
-    /// Builds the minimal main menu once: an application menu and an Edit menu whose standard
-    /// selectors reach the first responder, i.e. the web view.
-    private func installEditMenuIfNeeded() {
-        guard NSApp.mainMenu == nil else { return }
-        let main = NSMenu()
-
-        let appItem = NSMenuItem()
-        let appMenu = NSMenu()
-        appMenu.addItem(withTitle: L10n.string(.menuHideFremkit), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        appMenu.addItem(withTitle: L10n.string(.menuQuitFremkit), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        appItem.submenu = appMenu
-        main.addItem(appItem)
-
-        let editItem = NSMenuItem()
-        let edit = NSMenu(title: L10n.string(.menuEdit))
-        edit.addItem(withTitle: L10n.string(.menuUndo), action: Selector(("undo:")), keyEquivalent: "z")
-        let redo = NSMenuItem(title: L10n.string(.menuRedo), action: Selector(("redo:")), keyEquivalent: "z")
-        redo.keyEquivalentModifierMask = [.command, .shift]
-        edit.addItem(redo)
-        edit.addItem(.separator())
-        edit.addItem(withTitle: L10n.string(.menuCut), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: L10n.string(.menuCopy), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: L10n.string(.menuPaste), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: L10n.string(.menuSelectAll), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        editItem.submenu = edit
-        main.addItem(editItem)
-
-        let windowItem = NSMenuItem()
-        let windowMenu = NSMenu(title: L10n.string(.menuWindow))
-        windowMenu.addItem(withTitle: L10n.string(.menuClose), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        windowMenu.addItem(withTitle: L10n.string(.menuMinimize), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        windowMenu.addItem(.separator())
-        // Cmd+R, because a web view with no chrome has no other way to be reloaded by hand. The
-        // target is explicit: this object is not in the responder chain, so a nil target would
-        // send the action up it and find nobody.
-        let reload = NSMenuItem(title: L10n.string(.menuReload), action: #selector(reloadAdmin), keyEquivalent: "r")
-        reload.target = self
-        windowMenu.addItem(reload)
-        windowItem.submenu = windowMenu
-        main.addItem(windowItem)
-
-        NSApp.mainMenu = main
     }
 }

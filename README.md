@@ -353,7 +353,9 @@ helper adds what a browser cannot — its own HID driver for the Edge's touch pa
 keeps the mouse cursor and other applications' windows on your other displays, a kiosk window
 with no chrome and no cursor, the Dock's notification badges, the brightness of the Edge
 (DDC/CI), and supervision of the server. Its menu bar **F** shows what is running: *Open the
-admin*, *Admin in the browser*, *Hide the dashboard* / *Show the dashboard*, *Reload the
+admin*, *Admin in the browser*, *Dashboard in a window* (the Edge's screen in an ordinary window
+on the Mac, zoomed to fit, for a Mac away from its Edge: a two-finger swipe on the trackpad turns
+the page), *Hide the dashboard* / *Show the dashboard*, *Reload the
 dashboard*, a brightness slider for the kiosk's display, the *Touch* / *Edge fence* /
 *Notifications* / *Manage the server* / *Launch at login* toggles, *Log…* and *Quit*, above state
 lines such as "Server: running" and "Touch: active".
