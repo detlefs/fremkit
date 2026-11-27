@@ -58,6 +58,9 @@ export function clientView(client: SessionClient | undefined): ClientView | unde
   const program = client.program?.toLowerCase()
   const known = CLIENTS.find((c) => (bundleId && c.bundleIds.includes(bundleId)) || (program && c.programs.includes(program)))
   if (known) return { kind: known.kind, label: known.label }
+  // Only Orca sets the pane handle, and Claude Code's background daemon keeps it while dropping the
+  // rest (see `kindOf` in focus.ts). A client that names itself is taken at its word instead.
+  if (!bundleId && !program && client.orca?.terminal) return { kind: 'orca', label: 'Orca' }
   const own = client.program || client.bundleId?.split('.').pop()
   if (!own) return undefined
   return { kind: 'other', label: own.slice(0, LABEL_MAX) }

@@ -261,6 +261,9 @@ function kindOf(client: SessionClient): string {
   if (b === 'com.apple.terminal' || p === 'apple_terminal') return 'terminal'
   if (b === 'com.googlecode.iterm2' || p === 'iterm.app') return 'iterm'
   if (b === 'com.microsoft.vscode' || b === 'com.visualstudio.code.oss' || p === 'vscode') return 'vscode'
+  // Only Orca sets the handle. A session Claude Code continued in the background runs under its
+  // daemon, which drops TERM_PROGRAM and the bundle id but keeps this: the pane is still the one.
+  if (!b && !p && client.orca?.terminal && ORCA_TERMINAL_RE.test(client.orca.terminal)) return 'orca'
   return 'other'
 }
 

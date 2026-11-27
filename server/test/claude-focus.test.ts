@@ -129,6 +129,20 @@ describe('focus', () => {
     expect(calls).toHaveLength(0)
   })
 
+  it('raises the Orca pane of a session whose process kept only the pane handle', async () => {
+    // A session continued in the background runs under Claude Code's daemon: its process has no
+    // tty, no TERM_PROGRAM and no bundle id, and still carries the pane's ORCA_TERMINAL_HANDLE.
+    fresh()
+    const reader = async (_cmd: string, args: string[]) => args[0] === 'eww'
+      ? 'claude --bg-pty-host /x ORCA_TERMINAL_HANDLE=term_abc123 HOME=/Users/alice' : '??'
+    expect(await focusClient({ pid: 50964, orca: { terminal: 'term_abc123' } }, '/x', runner, 50964, reader))
+      .toEqual({ ok: true, how: 'pane' })
+    expect(calls).toEqual([
+      { cmd: '/Applications/Orca.app/Contents/Resources/bin/orca', args: ['terminal', 'switch', '--terminal', 'term_abc123'] },
+      { cmd: '/usr/bin/open', args: ['-b', 'com.stablyai.orca'] },
+    ])
+  })
+
   it('has nothing to aim at when the hook said nothing', async () => {
     expect(await focusClient(undefined, '/x', runner)).toEqual({ ok: false, reason: 'unknownClient' })
     expect(await focusClient({}, '/x', runner)).toEqual({ ok: false, reason: 'unknownClient' })

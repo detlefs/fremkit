@@ -98,6 +98,13 @@ describe('the kind and the label a card sees', () => {
     expect(clientView({ program: 'vscode' })).toEqual({ kind: 'vscode', label: 'VS Code' })
   })
 
+  it('calls a client Orca when all it kept is an Orca pane handle', () => {
+    // Claude Code's background daemon drops TERM_PROGRAM and the bundle id, not the pane handle.
+    expect(clientView({ pid: 50964, orca: { terminal: 'term_abc123' } })).toEqual({ kind: 'orca', label: 'Orca' })
+    // A named terminal still wins over a handle it may have inherited.
+    expect(clientView({ program: 'Apple_Terminal', orca: { terminal: 'term_abc123' } })).toEqual({ kind: 'terminal', label: 'Terminal' })
+  })
+
   it('falls back to what an unknown one calls itself, cut short', () => {
     expect(clientView({ program: 'ghostty' })).toEqual({ kind: 'other', label: 'ghostty' })
     expect(clientView({ bundleId: 'com.example.Something' })).toEqual({ kind: 'other', label: 'Something' })
