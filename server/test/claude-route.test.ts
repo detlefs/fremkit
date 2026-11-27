@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtemp, mkdir } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
@@ -52,6 +52,22 @@ describe('POST /api/hooks/claude', () => {
     const arr = await app.inject({ method: 'POST', url: '/api/hooks/claude', payload: [1, 2] })
     expect(arr.statusCode).toBe(204)
     expect(tracker.snapshot().sessions).toEqual([])
+  })
+  it('gives the card of a session continued in the background to the session that carries it on', async () => {
+    const OLD = 'd2cbb04b-8d44-4d20-a7c4-83ed941f1ff0'
+    const NEW = 'e598ca02-8cec-43d6-a25f-0d7cf5d976e5'
+    const folder = join(dir, 'config', 'projects', '-p-a')
+    await mkdir(folder, { recursive: true })
+    await writeFile(join(folder, `${OLD}.jsonl`), JSON.stringify({ type: 'continued-in', sessionId: OLD, continuedInSessionId: NEW }) + '\n')
+    await writeFile(join(folder, `${NEW}.jsonl`), [
+      { type: 'custom-title', sessionId: NEW },
+      { type: 'derived-from', v: 1, sessionId: NEW, sessions: [{ type: 'claude_code_session', id: OLD, via: 'resume' }] },
+    ].map((r) => JSON.stringify(r) + '\n').join(''))
+    const post = (payload: Record<string, unknown>) => app.inject({ method: 'POST', url: '/api/hooks/claude', payload })
+    await post({ hook_event_name: 'SessionStart', session_id: OLD, cwd: '/p/a', transcript_path: join(folder, `${OLD}.jsonl`), client: { pid: 47715 } })
+    tracker.pin(OLD, true)
+    await post({ hook_event_name: 'UserPromptSubmit', session_id: NEW, cwd: '/p/a', transcript_path: join(folder, `${NEW}.jsonl`), client: { pid: 50964 } })
+    expect(tracker.snapshot().sessions.map((s) => [s.sessionId, s.pinnedAt !== undefined])).toEqual([[NEW, true]])
   })
   it('rejects bodies above 1 MB', async () => {
     const res = await app.inject({ method: 'POST', url: '/api/hooks/claude', payload: { hook_event_name: 'Stop', session_id: 'x', last_assistant_message: 'a'.repeat(1_100_000) } })

@@ -47,6 +47,7 @@ tagged `vX.Y.Z`.
 - **Claude sessions: a tap on a session continued in the background goes to its Orca pane.**
   - Claude Code can move a session to the background, where it carries on under a new session.
   - Its card showed the work but a tap on it did nothing; it now brings its Orca pane forward, and the card says Orca.
+  - The old session's card stayed beside it, pinned and idle; it now goes, and its pin moves to the new session.
 
 ## 0.5.3 — 2026-11-21
 

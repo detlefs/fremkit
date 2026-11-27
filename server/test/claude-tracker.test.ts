@@ -557,4 +557,71 @@ describe('pinned sessions', () => {
       expect(pins(tracker)).toEqual([])
     })
   })
+
+  /**
+   * Claude Code can move a session to the background: a daemon carries it on under a new session
+   * id and a new process, the old session gets no hook ever again (no SessionEnd either), and the
+   * `claude` in the pane stays open to show the new one.
+   */
+  describe('continued in the background', () => {
+    const procs = (...list: [number, string][]) => list.map(([pid, cwd]) => ({ pid, cwd, startedAt: 1 }))
+
+    it('hands the pin to the session it continued in, and forgets the one it left', () => {
+      const events: unknown[] = []
+      let t = 1_000_000
+      const tracker = new ClaudeTracker({ now: () => t, onPin: (e) => events.push(e) })
+      tracker.handle(start('old-session', 47715))
+      tracker.pin('old-session', true)
+      const at = tracker.snapshot().sessions[0].pinnedAt
+      t += 1000
+      tracker.handle(start('new-session', 50964))
+      expect(tracker.continued('old-session', 'new-session')).toBe(true)
+      expect(tracker.snapshot().sessions.map((s) => [s.sessionId, s.pinnedAt])).toEqual([['new-session', at]])
+      expect(events.at(-1)).toEqual({ what: 'handed', session: 'old-sess', to: 'new-sess', why: 'continued in another session' })
+    })
+
+    it('keeps the claude left in the pane from coming back as a session of its own', () => {
+      const { tracker } = make()
+      tracker.handle(start('old', 47715)); tracker.pin('old', true)
+      tracker.handle(start('new', 50964))
+      tracker.continued('old', 'new')
+      tracker.syncProcesses(procs([47715, '/p/a'], [50964, '/p/a'], [47705, '/p/a']))
+      // 47705 is somebody else's `claude` in the same folder, and stays a session of its own.
+      expect(tracker.snapshot().sessions.map((s) => s.sessionId).sort()).toEqual(['new', 'proc:47705'])
+      // Once that `claude` is closed it is forgotten, and nothing else changes.
+      tracker.syncProcesses(procs([50964, '/p/a']))
+      expect(tracker.snapshot().sessions.map((s) => s.sessionId)).toEqual(['new'])
+    })
+
+    it('still knows that claude after a restart', async () => {
+      const file = join(dir, 'continued.json')
+      const first = new ClaudeTracker({ now: () => 1_000_000, filePath: file })
+      first.handle(start('old', 47715)); first.handle(start('new', 50964))
+      first.continued('old', 'new')
+      await first.flush()
+      const second = new ClaudeTracker({ now: () => 1_000_000, filePath: file })
+      await second.load()
+      second.syncProcesses(procs([47715, '/p/a'], [50964, '/p/a']))
+      expect(second.snapshot().sessions.map((s) => s.sessionId)).toEqual(['new'])
+    })
+
+    it('leaves a pin the new session already has where it is', () => {
+      const { tracker, tick } = make()
+      tracker.handle(start('old', 47715)); tracker.pin('old', true)
+      tick(1000)
+      tracker.handle(start('new', 50964)); tracker.pin('new', true)
+      const at = tracker.snapshot().sessions.find((s) => s.sessionId === 'new')!.pinnedAt
+      tracker.continued('old', 'new')
+      expect(tracker.snapshot().sessions.map((s) => [s.sessionId, s.pinnedAt])).toEqual([['new', at]])
+    })
+
+    it('does nothing for a session it does not hold, or for one continued in itself', () => {
+      const { tracker } = make()
+      tracker.handle(start('old', 47715)); tracker.pin('old', true)
+      expect(tracker.continued('ghost', 'old')).toBe(false)
+      expect(tracker.continued('old', 'ghost')).toBe(false)
+      expect(tracker.continued('old', 'old')).toBe(false)
+      expect(pins(tracker)).toEqual(['old'])
+    })
+  })
 })

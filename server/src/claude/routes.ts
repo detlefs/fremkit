@@ -4,6 +4,7 @@ import { parseHookEvent } from './hook-schema.js'
 import type { ClaudeUsage } from './usage.js'
 import type { ClaudeConfigDirs } from './configDirs.js'
 import type { AccountSummary } from './account.js'
+import { createLineage } from './lineage.js'
 
 const BODY_LIMIT = 1_000_000
 
@@ -35,6 +36,9 @@ export async function claudeRoutes(app: FastifyInstance, opts: {
     }
   })
 
+  // A session Claude Code continued in the background takes the old one's place (lineage.ts).
+  const lineage = createLineage(opts.tracker)
+
   app.post('/api/hooks/claude', { bodyLimit: BODY_LIMIT }, async (req, reply) => {
     // Bounded and narrowed rather than cast: see hook-schema.ts. Still always a 204.
     const event = parseHookEvent(req.body)
@@ -42,6 +46,7 @@ export async function claudeRoutes(app: FastifyInstance, opts: {
       try {
         opts.tracker.handle(event)
         opts.configDirs?.note(event.transcript_path)
+        await lineage.check(event)
         if (event.hook_event_name === 'StatusLine') await opts.usage.applyStatusLine(event)
       } catch (err) {
         req.log.warn({ err }, 'claude hook handling failed')

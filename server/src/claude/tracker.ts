@@ -109,6 +109,12 @@ export interface ClaudeSession {
   /** True for a placeholder created from a running process with no hook event yet. */
   discovered?: boolean
   /**
+   * `claude` processes that are this session's without running it: the one left in the pane of a
+   * session that Claude Code continued in this one ({@link ClaudeTracker.continued}), which stays
+   * open to show it. The process scan gives them to nobody else, and forgets them once closed.
+   */
+  heldPids?: number[]
+  /**
    * When the user pinned the session, which is also where it sits among the pinned ones.
    *
    * A pin is "keep this one at hand": a pinned session is not forgotten for having been quiet
@@ -135,6 +141,9 @@ export const MAX_PINS = 24
  * hooks arriving within the second and in either order.
  */
 const PIN_HANDOFF_MS = 30_000
+
+/** Most processes one session holds without running them (`heldPids`): one per continuation. */
+const MAX_HELD_PIDS = 4
 
 export interface HookEvent {
   hook_event_name?: string
@@ -211,6 +220,7 @@ const claudeSessionSchema = z.object({
   question: z.object({ header: z.string().optional(), text: z.string(), options: z.array(z.string()) }).optional(),
   pid: z.number().optional(),
   discovered: z.boolean().optional(),
+  heldPids: z.array(z.number()).max(MAX_HELD_PIDS).optional(),
   pinnedAt: z.number().optional(),
   client: z.object({
     bundleId: z.string().optional(),
@@ -414,6 +424,37 @@ export class ClaudeTracker {
     this.schedulePersist()
   }
 
+  /**
+   * Session `fromId` goes on as session `toId`: Claude Code moved it to the background.
+   *
+   * The old session hears nothing again — not even a SessionEnd — and its `claude` stays open in
+   * the pane to show the new one, which runs under Claude Code's daemon with a pid of its own. So
+   * neither the pid hand-off of `/clear` nor the process scan would ever let the old card go: it
+   * stayed, pinned, beside the one doing the work. The pin moves to the new session unless it has
+   * one, the old session goes, and its process is the new session's from now on. Who says the two
+   * are one is `lineage.ts`, from what Claude Code wrote in both transcripts.
+   */
+  continued(fromId: string, toId: string): boolean {
+    const from = this.sessions.get(fromId)
+    const to = this.sessions.get(toId)
+    if (!from || !to || from === to) return false
+    if (from.pinnedAt !== undefined) {
+      if (to.pinnedAt === undefined) {
+        to.pinnedAt = from.pinnedAt
+        this.notePin('handed', fromId, { to: toId, why: 'continued in another session' })
+      } else {
+        this.notePin('dropped', fromId, { why: 'continued in a pinned session' })
+      }
+    }
+    const pid = from.client?.pid ?? from.pid
+    if (pid !== undefined && pid !== to.client?.pid && pid !== to.pid) {
+      to.heldPids = [...(to.heldPids ?? []).filter((p) => p !== pid), pid].slice(-MAX_HELD_PIDS)
+    }
+    this.sessions.delete(fromId)
+    this.schedulePersist()
+    return true
+  }
+
   private notePin(what: PinEvent['what'], sessionId: string, more: { to?: string; why?: string } = {}): void {
     this.onPin?.({ what, session: sessionId.slice(0, 8), ...(more.to ? { to: more.to.slice(0, 8) } : {}), ...(more.why ? { why: more.why } : {}) })
   }
@@ -447,6 +488,17 @@ export class ClaudeTracker {
     for (const [pid, s] of owner) {
       take(alive.get(pid)!.cwd, pid)
       if (s.pid !== pid) { s.pid = pid; changed = true }
+    }
+    // The `claude` left in the pane of a session continued in the background shows the new one:
+    // it is that session's, never a guess for another one nor a placeholder. Closed, it is forgotten.
+    for (const s of this.sessions.values()) {
+      if (s.discovered || !s.heldPids?.length) continue
+      const open = s.heldPids.filter((pid) => alive.has(pid))
+      if (open.length !== s.heldPids.length) { s.heldPids = open.length ? open : undefined; changed = true }
+      for (const pid of open) {
+        const p = alive.get(pid)!
+        if ((free.get(p.cwd) ?? []).includes(p)) take(p.cwd, pid)
+      }
     }
     // The others guess: they claim a process of their cwd, or disappear when none is left.
     for (const [id, s] of this.sessions) {
