@@ -48,6 +48,11 @@ tagged `vX.Y.Z`.
   - Claude Code can move a session to the background, where it carries on under a new session.
   - Its card showed the work but a tap on it did nothing; it now brings its Orca pane forward, and the card says Orca.
   - The old session's card stayed beside it, pinned and idle; it now goes, and its pin moves to the new session.
+- **Claude limits: each model's weekly limit is back, and a plan without a 5-hour limit no longer shows an empty one.**
+  - Claude dropped the 5-hour limit on some plans and counts some models, such as Fable, against a weekly limit of their own.
+  - The widget showed that account's 5 hours at 0 % and never showed its Fable limit.
+  - It now shows each model's limit in its own column, and in the bar it takes the place of the 5 hours on a plan without one.
+  - This needs the account usage turned on: the status line does not report model limits.
 
 ## 0.5.3 — 2026-11-21
 

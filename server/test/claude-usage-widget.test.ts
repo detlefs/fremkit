@@ -165,6 +165,44 @@ describe('the claude-usage widget', () => {
     expect(bar.innerHTML).toContain('Claude')
   })
 
+  /** A plan with no 5-hour limit and a weekly Fable limit of its own. */
+  function weeklyOnly(name: string, seven: number, fable: number) {
+    const now = Math.floor(Date.now() / 1000)
+    return { ...row(name, 0, seven), fiveHour: null, noFiveHour: true, models: [{ name: 'Fable', window: { pct: fable, resetsAt: now + 86400 } }] }
+  }
+
+  it('draws each model\'s limit in its own column, and no 5-hour gauge for a plan without one', async () => {
+    const loaded = await loadWidget()
+    loaded.publish('claude-account', { source: 'account', accounts: [row('Team', 3, 2), weeklyOnly('Ultra', 25, 21)] })
+    const [team, ultra] = loaded.nodes.get('rows')!.innerHTML.split('<div class="acct').slice(1)
+    expect(team).toContain('5 h'); expect(team).toContain('3%'); expect(team).not.toContain('Fable')
+    expect(ultra).toContain('Fable'); expect(ultra).toContain('21%'); expect(ultra).toContain('25%')
+    expect(ultra).not.toContain('5 h')
+    // Same columns on every row: Ultra's 5-hour cell and Team's Fable cell are left empty.
+    expect(team.match(/<div><\/div>/g)).toHaveLength(1)
+    expect(ultra.match(/<div><\/div>/g)).toHaveLength(1)
+  })
+
+  it('puts a plan\'s model limit where its 5 hours would be, in the bar', async () => {
+    const loaded = await loadWidget({}, { compact: true })
+    loaded.publish('claude-account', { source: 'account', accounts: [row('Team', 3, 2), weeklyOnly('Ultra', 25, 21)] })
+    const [team, ultra] = loaded.nodes.get('cwrap')!.innerHTML.split('<div class="crow').slice(1)
+    expect(team).toContain('5 h'); expect(team).not.toContain('Fable')
+    expect(ultra).toContain('Fable'); expect(ultra).toContain('21%'); expect(ultra).not.toContain('5 h')
+    // One such account: the same, on the single line.
+    loaded.publish('claude-account', { source: 'account', accounts: [weeklyOnly('Ultra', 25, 21)] })
+    const line = loaded.nodes.get('cwrap')!.innerHTML
+    expect(line).toContain('Fable'); expect(line).not.toContain('5 h')
+  })
+
+  it('shows a single account\'s model limits beside its 7 days', async () => {
+    const loaded = await loadWidget()
+    loaded.publish('claude-account', { source: 'account', accounts: [weeklyOnly('Ultra', 25, 21)] })
+    const gauges = loaded.nodes.get('gauges')!.innerHTML
+    expect(gauges).toContain('Fable'); expect(gauges).toContain('21%'); expect(gauges).toContain('25%')
+    expect(gauges).not.toContain('5 h')
+  })
+
   it('draws the histogram that follows the footer, where it fits', async () => {
     const loaded = await loadWidget({}, { h: 5 })
     loaded.publish('claude-usage', { fiveHour: null, sevenDay: null, today: { ...today, hourly: new Array(24).fill(1) }, updatedAt: Date.now() })

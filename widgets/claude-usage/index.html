@@ -40,7 +40,7 @@
      aligned from row to row so the accounts compare at a glance. */
   .wrap.multi{justify-content:flex-start;gap:6px;padding:10px 18px}
   .rows{display:flex;flex-direction:column;gap:8px;min-height:0;flex:0 1 auto}
-  .acct{display:grid;grid-template-columns:minmax(90px,.8fr) 1fr 1fr;column-gap:18px;align-items:center;min-height:0}
+  .acct{display:grid;grid-template-columns:minmax(90px,.8fr) repeat(var(--cells, 2), 1fr);column-gap:18px;align-items:center;min-height:0}
   .who{min-width:0;display:flex;flex-direction:column;gap:3px;line-height:1.1}
   .nm{font-size:calc(17px * var(--text-scale, 1));font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .sub{display:flex;flex-wrap:wrap;column-gap:6px;align-items:baseline;min-width:0;overflow:hidden}
@@ -189,14 +189,49 @@
       + '<div class="bar ' + cls(pct) + '"><i style="width:' + Math.min(100, pct) + '%"></i></div>'
       + '<div class="muted rs">' + Fremkit.esc(rs) + '</div></div>'
   }
-  function rowHtml(a) {
+  /** Each model's own weekly limit (Fable…); absent from older servers and from the status line. */
+  function models(a) { return Array.isArray(a.models) ? a.models.filter(function (m) { return m && typeof m.name === 'string' }) : [] }
+  /**
+   * The columns of the account rows, the same for every row so they compare at a glance: 5 hours
+   * while one account has that limit, 7 days, then each model limit one of them has.
+   */
+  function columns(rows) {
+    var cols = []
+    if (rows.some(function (a) { return !a.noFiveHour })) cols.push({ label: Fremkit.t(L.fiveHour), of: function (a) { return a.noFiveHour ? undefined : a.fiveHour } })
+    cols.push({ label: Fremkit.t(L.sevenDay), of: function (a) { return a.sevenDay } })
+    var seen = {}
+    rows.forEach(function (a) {
+      models(a).forEach(function (m) {
+        if (seen[m.name]) return
+        seen[m.name] = true
+        cols.push({ label: m.name, of: function (b) { var x = models(b).filter(function (y) { return y.name === m.name })[0]; return x ? x.window : undefined } })
+      })
+    })
+    return cols
+  }
+  function rowHtml(a, cols) {
     var sub = (a.named && a.plan ? '<span class="plan">' + Fremkit.esc(a.plan) + '</span>' : '')
       + (a.stale ? '<span class="why">' + Fremkit.esc(staleText(a)) + '</span>' : '')
     return '<div class="acct' + (a.stale ? ' stale' : '') + '"><div class="who"><div class="nm">' + Fremkit.esc(a.name) + '</div><div class="sub">' + sub + '</div></div>'
-      + cellHtml(Fremkit.t(L.fiveHour), a.fiveHour) + cellHtml(Fremkit.t(L.sevenDay), a.sevenDay) + '</div>'
+      // A limit this account does not have leaves its column empty.
+      + cols.map(function (c) { var w = c.of(a); return w === undefined ? '<div></div>' : cellHtml(c.label, w) }).join('') + '</div>'
+  }
+  /**
+   * An account's first gauge in the bar: its 5 hours, or, on a plan without that limit, its most
+   * used model limit. Null when it has neither.
+   */
+  function firstGauge(a) {
+    if (!a.noFiveHour) return { label: Fremkit.t(L.fiveHour), w: a.fiveHour }
+    var best = null
+    models(a).forEach(function (m) { var w = live(m.window); if (!best || (w ? w.pct : 0) > (live(best.w) ? best.w.pct : 0)) best = { label: m.name, w: m.window } })
+    return best
   }
   /** How close an account is to a limit: what decides which two the bar shows. */
-  function load(a) { var f = live(a.fiveHour), s = live(a.sevenDay); return Math.max(f ? f.pct : 0, s ? s.pct : 0) }
+  function load(a) {
+    var pcts = [a.noFiveHour ? null : a.fiveHour, a.sevenDay].concat(models(a).map(function (m) { return m.window }))
+      .map(live).map(function (w) { return w ? w.pct : 0 })
+    return Math.max.apply(null, pcts)
+  }
   /** The two most loaded accounts, in their own order: rows never swap places in the bar either. */
   function mostLoaded(list, n) {
     if (list.length <= n) return list
@@ -215,14 +250,16 @@
     if (rows.length >= 2) {
       cwrap.classList.add('stack')
       cwrap.innerHTML = mostLoaded(rows, 2).map(function (a) {
+        var first = firstGauge(a)
         return '<div class="crow' + (a.stale ? ' stale' : '') + '"><span class="cname">' + Fremkit.esc(a.name) + '</span>'
-          + cgHtml(Fremkit.t(L.fiveHour), a.fiveHour) + cgHtml(Fremkit.t(L.sevenDayShort), a.sevenDay) + '</div>'
+          + (first ? cgHtml(first.label, first.w) : '') + cgHtml(Fremkit.t(L.sevenDayShort), a.sevenDay) + '</div>'
       }).join('')
       return
     }
     cwrap.classList.remove('stack')
     // A label in front: bare gauges read as noise next to the clock and the CPU line.
-    cwrap.innerHTML = single ? '<span class="clabel">Claude</span>' + cgHtml(Fremkit.t(L.fiveHour), single.fiveHour) + cgHtml(Fremkit.t(L.sevenDay), single.sevenDay) : ''
+    var first = single && firstGauge(single)
+    cwrap.innerHTML = single ? '<span class="clabel">Claude</span>' + (first ? cgHtml(first.label, first.w) : '') + cgHtml(Fremkit.t(L.sevenDay), single.sevenDay) : ''
   }
   function render() {
     var wrap = document.getElementById('wrap'), note = document.getElementById('note'), footText = document.getElementById('foot-text')
@@ -240,13 +277,17 @@
     if (multi) {
       wrap.classList.toggle('stale', false)
       rowsEl.classList.toggle('dense', rows.length >= 3)
-      rowsEl.innerHTML = rows.map(rowHtml).join('')
+      var cols = columns(rows)
+      rowsEl.style.setProperty('--cells', String(cols.length))
+      rowsEl.innerHTML = rows.map(function (a) { return rowHtml(a, cols) }).join('')
       note.textContent = ''
       planBadge.hidden = true
     } else if (single) {
       wrap.classList.toggle('stale', !!single.stale)
-      var f = live(single.fiveHour), s = live(single.sevenDay)
-      gauges.innerHTML = gaugeHtml(Fremkit.t(L.fiveHour), f ? f.pct : 0, f ? f.resetsAt : 0) + gaugeHtml(Fremkit.t(L.sevenDay), s ? s.pct : 0, s ? s.resetsAt : 0)
+      gauges.innerHTML = columns([single]).map(function (c) {
+        var w = live(c.of(single))
+        return gaugeHtml(c.label, w ? w.pct : 0, w ? w.resetsAt : 0)
+      }).join('')
       // From the status line (account usage off, or no account known): what it always said.
       // From the account: when the numbers were read, and why they are not newer.
       note.textContent = source === 'status-line' ? Fremkit.t(L.accountOff)

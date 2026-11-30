@@ -47,12 +47,25 @@ describe('parseKeychainJson', () => {
 describe('accountWindows', () => {
   it('takes 5 h and 7 days from their own fields, else from the session and weekly_all limits', () => {
     const r = normalizeAccountUsage(sample)
-    expect(accountWindows(r)).toEqual({ fiveHour: r.fiveHour, sevenDay: r.sevenDay })
+    expect(accountWindows(r)).toMatchObject({ fiveHour: r.fiveHour, sevenDay: r.sevenDay })
     const fromLimits = accountWindows(normalizeAccountUsage({ ...sample, five_hour: null, seven_day: null }))
     expect(fromLimits.fiveHour?.pct).toBe(12)
     expect(fromLimits.sevenDay?.pct).toBe(24)
     // `five_hour: null` and no session limit: no window running, an empty gauge rather than an error.
     expect(accountWindows(normalizeAccountUsage({ five_hour: null, seven_day: sample.seven_day })).fiveHour).toBeNull()
+  })
+  it('carries each model\'s weekly limit', () => {
+    const fable = { pct: 61, resetsAt: Math.floor(Date.parse('2026-09-18T02:00:00.684799+00:00') / 1000) }
+    expect(accountWindows(normalizeAccountUsage(sample)).models).toEqual([{ name: 'Fable', window: fable }])
+    expect(accountWindows(normalizeAccountUsage({ five_hour: null, seven_day: sample.seven_day })).models).toEqual([])
+  })
+  it('says an account has no 5-hour limit when its limits list none, and only then', () => {
+    // The shape a plan with no 5-hour window answers: limits listed, none of them the session's.
+    const weeklyOnly = normalizeAccountUsage({ ...sample, five_hour: null, limits: sample.limits.filter((l) => l.kind !== 'session') })
+    expect(accountWindows(weeklyOnly)).toMatchObject({ fiveHour: null, noFiveHour: true })
+    expect(accountWindows(normalizeAccountUsage(sample)).noFiveHour).toBeUndefined()
+    // No limits list at all says nothing either way: the 5-hour gauge stays, empty.
+    expect(accountWindows(normalizeAccountUsage({ five_hour: null, seven_day: sample.seven_day })).noFiveHour).toBeUndefined()
   })
 })
 
@@ -265,6 +278,18 @@ describe('createClaudeAccountProvider', () => {
     r.t = Date.parse('2026-09-16T18:00:00Z')
     const row = byKey(await poll(), UUID_A)
     expect(row).toMatchObject({ stale: true, error: 'no-token', fiveHour: null, sevenDay: { pct: 21 } })
+    expect(row.models).toEqual([{ name: 'Fable', window: { pct: 61, resetsAt: Math.floor(Date.parse('2026-09-18T02:00:00.684799+00:00') / 1000) } }])
+    // Past the 7-day reset too: the model's limit is reset as well, and still listed.
+    r.t = Date.parse('2026-09-18T03:00:00Z')
+    expect(byKey(await poll(), UUID_A).models).toEqual([{ name: 'Fable', window: null }])
+  })
+
+  it('publishes a model\'s weekly limit, and that an account has no 5-hour one', async () => {
+    const { poll } = rig({
+      accounts: [account(UUID_A, ['/u/a'])],
+      answers: { 'tok-a': () => new Response(JSON.stringify({ ...usageOf(0, 25), five_hour: null, limits: sample.limits.filter((l) => l.kind !== 'session') }), { status: 200 }) },
+    })
+    expect(byKey(await poll(), UUID_A)).toMatchObject({ fiveHour: null, noFiveHour: true, sevenDay: { pct: 25 }, models: [{ name: 'Fable', window: { pct: 61 } }] })
   })
 
   it('lists an account while a folder of it sent an event or its usage was read within 7 days', async () => {
@@ -345,7 +370,25 @@ describe('createClaudeAccountProvider', () => {
     second.r.answers['tok-b'] = second.r.answers['tok-a']
     const snap = await second.poll()
     expect(snap.accounts.map((a) => a.key)).toEqual([accountKey(UUID_A), accountKey(UUID_B)])
-    expect(byKey(snap, UUID_B)).toMatchObject({ fiveHour: { pct: 77 }, available: true, stale: true, updatedAt: T0 + 0 })
+    expect(byKey(snap, UUID_B)).toMatchObject({ fiveHour: { pct: 77 }, available: true, stale: true, updatedAt: T0 + 0, models: [{ name: 'Fable', window: { pct: 61 } }] })
+  })
+
+  it('keeps an account\'s model limits and its missing 5-hour limit across a restart', async () => {
+    const filePath = join(await mkdtemp(join(tmpdir(), 'fremkit-account-')), 'claude-account.json')
+    const weeklyOnly = { ...usageOf(0, 25), five_hour: null, limits: sample.limits.filter((l) => l.kind !== 'session') }
+    const first = rig({ accounts: [account(UUID_A, ['/u/a'])], answers: { 'tok-a': () => new Response(JSON.stringify(weeklyOnly), { status: 200 }) } }, filePath)
+    await first.poll()
+    const second = rig({ t: T0 + HOUR, accounts: [account(UUID_A, ['/u/a'])], tokens: {} }, filePath)
+    expect(byKey(await second.poll(), UUID_A)).toMatchObject({ stale: true, noFiveHour: true, sevenDay: { pct: 25 }, models: [{ name: 'Fable', window: { pct: 61 } }] })
+  })
+
+  it('reads a file written before model limits were kept', async () => {
+    const filePath = join(await mkdtemp(join(tmpdir(), 'fremkit-account-')), 'claude-account.json')
+    await writeFile(filePath, JSON.stringify({ version: 2, accounts: { [UUID_A]: { fiveHour: null, sevenDay: { pct: 5, resetsAt: Date.parse('2026-09-18T02:00:00Z') / 1000 }, updatedAt: T0, firstSeen: T0 } } }))
+    const { poll } = rig({ accounts: [account(UUID_A, ['/u/a'])], tokens: {} }, filePath)
+    const row = byKey(await poll(), UUID_A)
+    expect(row).toMatchObject({ sevenDay: { pct: 5 }, models: [] })
+    expect(row.noFiveHour).toBeUndefined()
   })
 
   it('ignores a file from the single-account days: it cannot say whose numbers it holds', async () => {

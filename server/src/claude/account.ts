@@ -12,8 +12,14 @@ import { gateAccountEmail, withAccountEmail } from '../privacy.js'
 
 export interface AccountLimit { kind: string; name: string; percent: number; resetsAt: number | null; active: boolean }
 export interface AccountUsage { fiveHour: UsageWindow | null; sevenDay: UsageWindow | null; limits: AccountLimit[]; breakdown: { name: string; percent: number }[] }
-/** The two windows a row shows. `null`: no window running (nothing used since the last reset). */
-export interface AccountWindows { fiveHour: UsageWindow | null; sevenDay: UsageWindow | null }
+/** One model's own weekly limit (Claude's `weekly_scoped`). `window: null`: nothing used since its reset. */
+export interface ModelLimit { name: string; window: UsageWindow | null }
+/**
+ * The windows a row shows. `null`: no window running (nothing used since the last reset).
+ * `noFiveHour`: the account has no 5-hour limit at all (Claude listed its limits, none of them the
+ * session's), so its row has no 5-hour gauge to draw; absent when it has one or nothing says.
+ */
+export interface AccountWindows { fiveHour: UsageWindow | null; sevenDay: UsageWindow | null; models: ModelLimit[]; noFiveHour?: true }
 
 /** One account as the `claude-account` channel publishes it: one row of the Claude limits widget. */
 export interface AccountRow extends AccountWindows {
@@ -193,17 +199,26 @@ export function normalizeAccountUsage(json: unknown): AccountUsage {
   return { fiveHour: window(j.five_hour), sevenDay: window(j.seven_day), limits, breakdown }
 }
 
+/** At most this many model limits are kept per account: the endpoint's list is not ours to trust. */
+const MAX_MODELS = 4
+
 /**
- * The two windows a row shows: 5 hours from `five_hour`, else the `session` limit; 7 days from
- * `seven_day`, else the `weekly_all` limit. Per-model limits are not drawn any more. A window the
- * endpoint answers `null` for is no window running: an empty gauge, not an error.
+ * The windows a row shows: 5 hours from `five_hour`, else the `session` limit; 7 days from
+ * `seven_day`, else the `weekly_all` limit; each model's own weekly limit (`weekly_scoped`). A
+ * window the endpoint answers `null` for is no window running: an empty gauge, not an error. A
+ * limits list with no `session` entry is a plan with no 5-hour limit (Claude dropped it for some
+ * plans), which `noFiveHour` says so the widget draws something else in its place.
  */
 export function accountWindows(usage: AccountUsage): AccountWindows {
   const fromLimit = (kind: string): UsageWindow | null => {
     const l = usage.limits.find((x) => x.kind === kind)
     return l && l.resetsAt !== null ? { pct: l.percent, resetsAt: l.resetsAt } : null
   }
-  return { fiveHour: usage.fiveHour ?? fromLimit('session'), sevenDay: usage.sevenDay ?? fromLimit('weekly_all') }
+  const fiveHour = usage.fiveHour ?? fromLimit('session')
+  const models = usage.limits.filter((l) => l.kind === 'weekly_scoped').slice(0, MAX_MODELS)
+    .map((l) => ({ name: l.name.slice(0, 64), window: l.resetsAt === null ? null : { pct: l.percent, resetsAt: l.resetsAt } }))
+  const noFiveHour = fiveHour === null && usage.limits.length > 0 && !usage.limits.some((l) => l.kind === 'session')
+  return { fiveHour, sevenDay: usage.sevenDay ?? fromLimit('weekly_all'), models, ...(noFiveHour ? { noFiveHour: true as const } : {}) }
 }
 
 /**
@@ -212,7 +227,11 @@ export function accountWindows(usage: AccountUsage): AccountWindows {
  */
 export function withoutPassedResets(w: AccountWindows, now: number): AccountWindows {
   const live = (x: UsageWindow | null): UsageWindow | null => (x && x.resetsAt * 1000 > now ? x : null)
-  return { fiveHour: live(w.fiveHour), sevenDay: live(w.sevenDay) }
+  return {
+    fiveHour: live(w.fiveHour), sevenDay: live(w.sevenDay),
+    models: w.models.map((m) => ({ name: m.name, window: live(m.window) })),
+    ...(w.noFiveHour ? { noFiveHour: true as const } : {}),
+  }
 }
 
 /** What widgets know an account by: stable across restarts, and not the uuid. */
@@ -231,6 +250,9 @@ const persistedSchema = z.object({
     sevenDay: windowSchema.default(null),
     updatedAt: z.number().nullable().default(null),
     firstSeen: z.number(),
+    // Absent from files written before model limits were kept.
+    models: z.array(z.object({ name: z.string().max(64), window: windowSchema })).max(MAX_MODELS).default([]),
+    noFiveHour: z.literal(true).optional(),
   })),
 })
 
@@ -306,7 +328,7 @@ export function createClaudeAccountProvider(opts: ClaudeAccountProviderOptions =
       if (!parsed.success) return
       for (const [uuid, p] of Object.entries(parsed.data.accounts)) {
         if (states.has(uuid)) continue
-        const last = p.updatedAt === null ? null : { fiveHour: p.fiveHour, sevenDay: p.sevenDay }
+        const last = p.updatedAt === null ? null : { fiveHour: p.fiveHour, sevenDay: p.sevenDay, models: p.models, ...(p.noFiveHour ? { noFiveHour: true as const } : {}) }
         states.set(uuid, { last, updatedAt: p.updatedAt, firstSeen: p.firstSeen, nextPollAt: 0, noTokenStreak: 0, fresh: false })
       }
     }).catch(() => { /* first run or unreadable */ })
@@ -323,6 +345,7 @@ export function createClaudeAccountProvider(opts: ClaudeAccountProviderOptions =
       version: 2,
       accounts: Object.fromEntries(kept.map(([uuid, s]) => [uuid, {
         fiveHour: s.last?.fiveHour ?? null, sevenDay: s.last?.sevenDay ?? null, updatedAt: s.updatedAt, firstSeen: s.firstSeen,
+        models: s.last?.models ?? [], ...(s.last?.noFiveHour ? { noFiveHour: true } : {}),
       }])),
     })
     writing = writing.then(async () => {
@@ -438,7 +461,8 @@ export function createClaudeAccountProvider(opts: ClaudeAccountProviderOptions =
         // sent. Each row then shows what its folders' status lines last said.
         const accounts = list.map(({ account }) => {
           const w = statusLine(account.dirs)
-          const windows = withoutPassedResets(w ?? { fiveHour: null, sevenDay: null }, t)
+          // The status line carries no model limits and cannot tell a plan without a 5-hour limit.
+          const windows = withoutPassedResets({ fiveHour: w?.fiveHour ?? null, sevenDay: w?.sevenDay ?? null, models: [] }, t)
           return rowOf(account, windows, {
             available: w !== null, stale: w === null || t - w.updatedAt > STATUS_LINE_STALE_MS, updatedAt: w?.updatedAt ?? null,
           }, show)
@@ -449,7 +473,7 @@ export function createClaudeAccountProvider(opts: ClaudeAccountProviderOptions =
       const due = list.filter(({ state }) => state.nextPollAt <= t)
         .sort((a, b) => a.state.nextPollAt - b.state.nextPollAt)[0]
       if (due) await read(due.account, due.state, t)
-      const accounts = list.map(({ account, state }) => rowOf(account, withoutPassedResets(state.last ?? { fiveHour: null, sevenDay: null }, t), {
+      const accounts = list.map(({ account, state }) => rowOf(account, withoutPassedResets(state.last ?? { fiveHour: null, sevenDay: null, models: [] }, t), {
         available: state.updatedAt !== null,
         stale: !state.fresh || state.error !== undefined,
         updatedAt: state.updatedAt,

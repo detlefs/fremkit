@@ -545,10 +545,11 @@ function claudeProviders(now: () => number, config: () => Config): Provider[] {
         const on = config().privacy.claudeAccountUsage
         const names = config().privacy.claudeAccountNames
         const five = Math.round(wander(t, 38, 6, 600_000))
-        // Two accounts, one with room and one near its 5-hour limit: what the rows are for.
+        // Two accounts, one with room and a model limit of its own, one near its 5-hour limit:
+        // what the rows are for.
         const windows = [
-          { fiveHour: { pct: five, resetsAt: resetIn(t, 2.3) }, sevenDay: { pct: 61, resetsAt: resetIn(t, 76) } },
-          { fiveHour: { pct: 91, resetsAt: resetIn(t, 0.6) }, sevenDay: { pct: 47, resetsAt: resetIn(t, 101) } },
+          { fiveHour: { pct: five, resetsAt: resetIn(t, 2.3) }, sevenDay: { pct: 61, resetsAt: resetIn(t, 76) }, models: [{ name: 'Fable', window: { pct: 44, resetsAt: resetIn(t, 76) } }] },
+          { fiveHour: { pct: 91, resetsAt: resetIn(t, 0.6) }, sevenDay: { pct: 47, resetsAt: resetIn(t, 101) }, models: [] },
         ]
         const accounts = DEMO_CLAUDE_ACCOUNTS.map((a, i) => ({
           key: createHash('sha256').update(a.uuid).digest('hex').slice(0, 16),
