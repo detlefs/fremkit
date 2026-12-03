@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ClaudeTracker, MAX_PINS, MAX_SESSIONS } from '../src/claude/tracker.js'
+import { ClaudeTracker, CLOSED_PIN_MS, MAX_PINS, MAX_SESSIONS } from '../src/claude/tracker.js'
 import { summarizeTool } from '../src/claude/tool-summary.js'
 
 function make(start = 1_000_000) {
@@ -429,7 +429,7 @@ describe('pinned sessions', () => {
     const tracker = new ClaudeTracker({ now: () => 1_000_000, onPin: (e) => events.push(e) })
     tracker.handle(start('a')); tracker.pin('a', true)
     tracker.syncProcesses([])
-    expect(events.map((e) => e.what)).toEqual(['pinned', 'dropped'])
+    expect(events.map((e) => e.what)).toEqual(['pinned', 'parked'])
     expect(events[1].why).toMatch(/process/)
   })
 
@@ -475,6 +475,69 @@ describe('pinned sessions', () => {
     tracker.pin('kept', true)
     tracker.syncProcesses([])
     expect(tracker.snapshot().sessions).toEqual([])
+  })
+
+  describe('closed, then resumed', () => {
+    it('gives the pin back, at its place, to the session resumed under the same id', () => {
+      const { tracker, tick } = make()
+      for (const id of ['a', 'b', 'c']) { tracker.handle(start(id)); tracker.pin(id, true); tick(1000) }
+      const before = Object.fromEntries(tracker.snapshot().sessions.map((s) => [s.sessionId, s.pinnedAt]))
+      // A reboot: every `claude` is gone at the first scan.
+      tracker.syncProcesses([])
+      expect(tracker.snapshot().sessions).toEqual([])
+      tick(HOUR)
+      tracker.handle(start('b')); tracker.handle(start('other'))
+      expect(pins(tracker)).toEqual(['b'])
+      expect(tracker.snapshot().sessions.find((s) => s.sessionId === 'b')!.pinnedAt).toBe(before.b)
+    })
+
+    it('keeps the waiting pins across a restart of the server', async () => {
+      const file = join(dir, 'sessions.json')
+      let t = 1_000_000
+      const first = new ClaudeTracker({ now: () => t, filePath: file })
+      first.handle(start('kept')); first.pin('kept', true)
+      first.syncProcesses([])
+      await first.flush()
+      t += 2 * 24 * HOUR
+      const second = new ClaudeTracker({ now: () => t, filePath: file })
+      await second.load()
+      expect(second.snapshot().sessions).toEqual([])
+      second.handle(start('kept'))
+      expect(second.snapshot().sessions.map((s) => [s.sessionId, s.pinnedAt])).toEqual([['kept', 1_000_000]])
+    })
+
+    it('lets a pin go when its session is not resumed in time', () => {
+      const events: { what: string; why?: string }[] = []
+      let t = 1_000_000
+      const tracker = new ClaudeTracker({ now: () => t, onPin: (e) => events.push(e) })
+      tracker.handle(start('a')); tracker.pin('a', true)
+      tracker.syncProcesses([])
+      t += CLOSED_PIN_MS + 1
+      tracker.snapshot()
+      tracker.handle(start('a'))
+      expect(pins(tracker)).toEqual([])
+      expect(events.map((e) => e.what)).toEqual(['pinned', 'parked', 'dropped'])
+    })
+
+    it('keeps no more waiting pins than there can be pins, letting the oldest go', () => {
+      const { tracker, tick } = make()
+      for (let i = 0; i <= MAX_PINS; i++) {
+        tracker.handle(start(`s${i}`)); tracker.pin(`s${i}`, true); tick(1000)
+        tracker.syncProcesses([])
+      }
+      tracker.handle(start('s0')); tracker.handle(start(`s${MAX_PINS}`))
+      expect(pins(tracker)).toEqual([`s${MAX_PINS}`])
+    })
+
+    it('does not give back a pin the session already has, nor one past the cap', () => {
+      const { tracker } = make()
+      tracker.handle(start('a')); tracker.pin('a', true)
+      tracker.syncProcesses([])
+      for (let i = 0; i < MAX_PINS; i++) { tracker.handle(start(`s${i}`)); tracker.pin(`s${i}`, true) }
+      tracker.handle(start('a'))
+      expect(pins(tracker)).not.toContain('a')
+      expect(pins(tracker)).toHaveLength(MAX_PINS)
+    })
   })
 
   it('keeps pinned sessions when the cap is reached', () => {

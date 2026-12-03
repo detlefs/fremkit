@@ -44,6 +44,10 @@ tagged `vX.Y.Z`.
 
 ### Fixed
 
+- **Claude sessions: pins survive a restart of the Mac.**
+  - After a restart, Fremkit came back before your terminals did, found no Claude Code running and let every pin go.
+  - A pinned session whose Claude Code closed now keeps its pin, and gets it back, at its place, when you resume it.
+  - A pin waits two weeks for its session; one never resumed goes after that.
 - **Claude sessions: a tap on a session continued in the background goes to its Orca pane.**
   - Claude Code can move a session to the background, where it carries on under a new session.
   - Its card showed the work but a tap on it did nothing; it now brings its Orca pane forward, and the card says Orca.

@@ -142,6 +142,16 @@ export const MAX_PINS = 24
  */
 const PIN_HANDOFF_MS = 30_000
 
+/**
+ * How long the pin of a session whose `claude` closed waits for that session to be resumed.
+ *
+ * A reboot closes every `claude` at once, and the server comes back before the terminals do: the
+ * first process scan finds none and would drop every pin. `claude --resume` (and Orca, restoring
+ * its panes) continues the session under the same id, so the pin is kept by that id and given
+ * back when it is heard from again.
+ */
+export const CLOSED_PIN_MS = 14 * 24 * 60 * 60_000
+
 /** Most processes one session holds without running them (`heldPids`): one per continuation. */
 const MAX_HELD_PIDS = 4
 
@@ -234,8 +244,9 @@ const claudeSessionSchema = z.object({
 
 interface TodayCounters { day: number; sessions: string[]; done: string[]; commits: number }
 const todaySchema = z.object({ day: z.number(), sessions: z.array(z.string()), done: z.array(z.string()), commits: z.number() })
-/** Persisted file shape: v1 was a bare array of sessions; v2 wraps it with the day counters. */
-const persistedSchema = z.union([z.array(z.unknown()), z.object({ sessions: z.array(z.unknown()), today: todaySchema.optional() })])
+const closedPinSchema = z.object({ sessionId: z.string().min(1).max(200), pinnedAt: z.number(), until: z.number() })
+/** Persisted file shape: v1 was a bare array of sessions; v2 wraps it with the day counters, and the closed sessions' pins. */
+const persistedSchema = z.union([z.array(z.unknown()), z.object({ sessions: z.array(z.unknown()), today: todaySchema.optional(), closedPins: z.array(z.unknown()).optional() })])
 
 function localDay(t: number): number { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime() }
 
@@ -268,7 +279,7 @@ export interface ClaudeTrackerOptions {
 
 /** One line of a pin's history, for the log. */
 export interface PinEvent {
-  what: 'pinned' | 'unpinned' | 'handed' | 'waiting' | 'adopted' | 'dropped'
+  what: 'pinned' | 'unpinned' | 'handed' | 'waiting' | 'adopted' | 'dropped' | 'parked' | 'restored'
   /** The first characters of the session id. */
   session: string
   /** The session the pin went to, for `handed`. */
@@ -280,6 +291,8 @@ export class ClaudeTracker {
   private sessions = new Map<string, ClaudeSession>()
   /** Pins of sessions that just ended, by `claude` pid, waiting for their successor (`handOffPin`). */
   private orphanPins = new Map<number, { pinnedAt: number; from: string; until: number }>()
+  /** Pins of sessions whose `claude` closed, by session id, waiting for a resume (`CLOSED_PIN_MS`). */
+  private closedPins = new Map<string, { pinnedAt: number; until: number }>()
   private readonly now: () => number
   private readonly ttlMs: number
   private readonly filePath?: string
@@ -506,7 +519,7 @@ export class ClaudeTracker {
       const p = take(s.cwd, s.pid)
       if (!p) {
         this.sessions.delete(id); changed = true
-        if (s.pinnedAt !== undefined) this.notePin('dropped', id, { why: 'no process left in its folder' })
+        if (s.pinnedAt !== undefined) this.parkPin(s, t)
         continue
       }
       if (s.pid !== p.pid) { s.pid = p.pid; changed = true }
@@ -539,6 +552,7 @@ export class ClaudeTracker {
     if (!parsedFile.success) return
     const items = Array.isArray(parsedFile.data) ? parsedFile.data : parsedFile.data.sessions
     const today = Array.isArray(parsedFile.data) ? undefined : parsedFile.data.today
+    const closed = Array.isArray(parsedFile.data) ? [] : parsedFile.data.closedPins ?? []
     const t = this.now()
     for (const item of items) {
       const parsed = claudeSessionSchema.safeParse(item)
@@ -547,6 +561,11 @@ export class ClaudeTracker {
       // Drop stale entries, except a pinned one: the process scan forgets it if it has closed.
       if (t - s.lastEventAt > this.ttlMs && s.pinnedAt === undefined) continue
       this.sessions.set(s.sessionId, s)
+    }
+    for (const item of closed.slice(0, MAX_PINS)) {
+      const parsed = closedPinSchema.safeParse(item)
+      if (!parsed.success || parsed.data.until < t || this.sessions.has(parsed.data.sessionId)) continue
+      this.closedPins.set(parsed.data.sessionId, { pinnedAt: parsed.data.pinnedAt, until: parsed.data.until })
     }
     // Only restore the day counters if they still refer to the current local day;
     // a stale "today" (server restarted the next day) starts empty instead.
@@ -621,9 +640,11 @@ export class ClaudeTracker {
    */
   private sweep(t: number): void {
     // A pinned session outlives the TTL: it was pinned to be kept through a quiet day, and it is
-    // the process scan (`syncProcesses`) that drops it once it has closed. `MAX_PINS` bounds them.
+    // the process scan (`syncProcesses`) that takes it off once it has closed, keeping its pin for
+    // a resume. `MAX_PINS` bounds them.
     for (const [id, s] of this.sessions) if (t - s.lastEventAt > this.ttlMs && s.pinnedAt === undefined) this.sessions.delete(id)
     for (const [pid, pin] of this.orphanPins) if (t > pin.until) this.orphanPins.delete(pid)
+    for (const [id, pin] of this.closedPins) if (t > pin.until) { this.closedPins.delete(id); this.notePin('dropped', id, { why: 'not resumed' }) }
     if (this.sessions.size <= MAX_SESSIONS) return
     const pinFirst = (s: ClaudeSession): number => (s.pinnedAt === undefined ? 0 : 1)
     const byAge = [...this.sessions.entries()].sort((a, b) => pinFirst(a[1]) - pinFirst(b[1]) || a[1].lastEventAt - b[1].lastEventAt)
@@ -664,6 +685,35 @@ export class ClaudeTracker {
     this.notePin('adopted', s.sessionId, { why: `from ${pin.from.slice(0, 8)}` })
   }
 
+  /**
+   * A pinned session whose `claude` closed: its pin waits for the session to be resumed.
+   *
+   * The cap counts these with the pins on the board, oldest set first: a pin is the user's, and
+   * the ones kept for a resume are pins the user has not taken back.
+   */
+  private parkPin(s: ClaudeSession, t: number): void {
+    this.closedPins.set(s.sessionId, { pinnedAt: s.pinnedAt!, until: t + CLOSED_PIN_MS })
+    this.notePin('parked', s.sessionId, { why: 'no process left in its folder' })
+    while (this.closedPins.size > MAX_PINS) {
+      const [oldest] = [...this.closedPins].sort((a, b) => a[1].pinnedAt - b[1].pinnedAt)[0]
+      this.closedPins.delete(oldest)
+      this.notePin('dropped', oldest, { why: 'too many kept for a resume' })
+    }
+  }
+
+  /** The other half of {@link parkPin}: a session heard from again under its id gets its pin back. */
+  private restorePin(s: ClaudeSession): void {
+    const pin = this.closedPins.get(s.sessionId)
+    if (!pin) return
+    this.closedPins.delete(s.sessionId)
+    if (s.pinnedAt !== undefined) return
+    let count = 0
+    for (const other of this.sessions.values()) if (other.pinnedAt !== undefined) count++
+    if (count >= MAX_PINS) { this.notePin('dropped', s.sessionId, { why: 'too many pins' }); return }
+    s.pinnedAt = pin.pinnedAt
+    this.notePin('restored', s.sessionId, { why: 'resumed' })
+  }
+
   /** Counters for the local day: sessions seen, sessions that reached "done", git commits observed. */
   today(): { sessions: number; done: number; commits: number } {
     this.rollDay(this.now())
@@ -699,7 +749,8 @@ export class ClaudeTracker {
     this.dirty = false
     // The pid keeps two servers sharing a data dir from clobbering each other's tmp file.
     const tmp = `${this.filePath}.${process.pid}.tmp`
-    await this.writeFn(tmp, JSON.stringify({ sessions: [...this.sessions.values()], today: this.todayCounters }))
+    const closedPins = [...this.closedPins].map(([sessionId, pin]) => ({ sessionId, ...pin }))
+    await this.writeFn(tmp, JSON.stringify({ sessions: [...this.sessions.values()], today: this.todayCounters, ...(closedPins.length ? { closedPins } : {}) }))
     await rename(tmp, this.filePath)
   }
 
@@ -719,6 +770,7 @@ export class ClaudeTracker {
         // The placeholder was this very session before its first hook: a pin set on it stays.
         s.pid = existing.pid; s.pinnedAt = existing.pinnedAt; this.sessions.delete(key); break
       }
+      this.restorePin(s)
       this.sessions.set(id, s)
     }
     return s
