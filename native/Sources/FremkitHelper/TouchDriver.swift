@@ -169,6 +169,8 @@ final class TouchDriver {
             queue: .main
         ) { [weak self] _ in
             // Waking is a fresh situation too, and the user is there to see it recover quickly.
+            // Nothing that was touching the panel when the Mac went to sleep is still down.
+            self?.cancelGesture()
             self?.scheduleReopen(resetBackoff: true)
         }
     }
@@ -192,6 +194,13 @@ final class TouchDriver {
         queue.async { [weak self] in
             guard let self else { return }
             for action in self.engine.tick(now: now) { self.poster.perform(action) }
+        }
+    }
+
+    private func cancelGesture() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            for action in self.engine.cancel() { self.poster.perform(action) }
         }
     }
 
@@ -277,6 +286,9 @@ final class TouchDriver {
 
     private func closeManager() {
         opened = false
+        // A finger down when the panel closes is never heard lifting: end its gesture now, so the
+        // cursor it warped onto the Edge and hid comes back.
+        cancelGesture()
         guard let manager else { return }
         IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
         IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))

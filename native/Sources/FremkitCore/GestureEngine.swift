@@ -40,6 +40,16 @@ public struct GestureThresholds {
     public var doubleTapSeconds: Double = 0.3
     /// Maximum distance between two taps for them to form a double click.
     public var doubleTapPx: Double = 20
+    /**
+     Silence after which a finger still down is taken as lifted.
+
+     A release the panel never reported — the Mac slept, the panel was unplugged or re-opened in
+     the middle of a gesture — would otherwise leave the gesture under way for good. A drag or a
+     scroll has warped the cursor onto the Edge and hidden it, and the fence leaves a cursor a
+     gesture holds where it is, so the mouse stayed lost on the panel, invisible, until the next
+     touch. Long enough for a finger held still in the middle of a drag.
+     */
+    public var lostTouchSeconds: Double = 4
 
     public init() {}
 }
@@ -59,6 +69,8 @@ public final class GestureEngine {
     private let thresholds: GestureThresholds
     private var state: State = .idle
     private var lastTap: (point: CGPoint, time: TimeInterval)?
+    /// Time of the last sample fed, to tell a finger held still from a release that never came.
+    private var lastSample: TimeInterval = 0
 
     public init(thresholds: GestureThresholds = .init()) {
         self.thresholds = thresholds
@@ -66,15 +78,39 @@ public final class GestureEngine {
 
     /// Feeds one HID report; returns the actions caused by this sample only.
     public func feed(_ s: TouchSample) -> [PointerAction] {
-        s.down ? handleDown(s) : handleUp(s)
+        lastSample = s.time
+        return s.down ? handleDown(s) : handleUp(s)
     }
 
-    /// Advances the clock without a new sample, so a motionless press can become a hold.
+    /// Advances the clock without a new sample, so a motionless press can become a hold, and a
+    /// gesture whose release was lost ends (`lostTouchSeconds`).
     public func tick(now: TimeInterval) -> [PointerAction] {
+        if !isIdle, now - lastSample >= thresholds.lostTouchSeconds { return cancel() }
         if case let .pressed(origin, start, _) = state, now - start >= thresholds.holdSeconds {
             state = .holding(origin: origin, start: start)
         }
         return []
+    }
+
+    /**
+     Ends the gesture under way without the release, and hands the cursor back.
+
+     For a release that will never come: the panel closed, the Mac went to sleep, or nothing was
+     heard for `lostTouchSeconds`. A press that had not become anything yet does nothing — a tap
+     nobody finished is not a click — and a drag lets its button go where it was.
+     */
+    public func cancel() -> [PointerAction] {
+        defer { state = .idle }
+        switch state {
+        case .idle, .pressed, .holding: return []
+        case .scrolling: return [.restoreCursor]
+        case let .dragging(last): return [.mouseUp(last), .restoreCursor]
+        }
+    }
+
+    private var isIdle: Bool {
+        if case .idle = state { return true }
+        return false
     }
 
     private func handleDown(_ s: TouchSample) -> [PointerAction] {
