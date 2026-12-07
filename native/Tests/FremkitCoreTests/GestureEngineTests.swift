@@ -115,4 +115,38 @@ final class GestureEngineTests: XCTestCase {
         XCTAssertEqual(engine.feed(up(elsewhere, 0.15)),
                        [.move(elsewhere), .mouseDown(elsewhere), .mouseUp(elsewhere), .restoreCursor])
     }
+
+    func testLostReleaseEndsADragAndGivesTheCursorBack() {
+        let engine = GestureEngine()
+        _ = engine.feed(down(p0, 0))
+        _ = engine.tick(now: 0.4)
+        let moved = CGPoint(x: p0.x + 40, y: p0.y)
+        _ = engine.feed(down(moved, 0.5))
+        // A finger held still for a while is still a drag.
+        XCTAssertEqual(engine.tick(now: 3), [])
+        // The release never came: the drag ends where it was, and the cursor goes back.
+        XCTAssertEqual(engine.tick(now: 4.6), [.mouseUp(moved), .restoreCursor])
+        XCTAssertEqual(engine.tick(now: 10), [])
+        // The late release, if it ever arrives, finds nothing under way.
+        XCTAssertEqual(engine.feed(up(moved, 11)), [])
+    }
+
+    func testLostReleaseEndsAScrollWithoutAClick() {
+        let engine = GestureEngine()
+        _ = engine.feed(down(p0, 0))
+        _ = engine.feed(down(CGPoint(x: p0.x, y: p0.y + 30), 0.1))
+        XCTAssertEqual(engine.tick(now: 4.2), [.restoreCursor])
+    }
+
+    func testCancelOfAPressDoesNotClick() {
+        let engine = GestureEngine()
+        _ = engine.feed(down(p0, 0))
+        XCTAssertEqual(engine.cancel(), [])
+        _ = engine.feed(down(p0, 1))
+        _ = engine.tick(now: 1.5)
+        XCTAssertEqual(engine.cancel(), [])
+        // The next touch starts afresh.
+        _ = engine.feed(down(p0, 2))
+        XCTAssertEqual(engine.feed(up(p0, 2.05)), [.move(p0), .mouseDown(p0), .mouseUp(p0), .restoreCursor])
+    }
 }
