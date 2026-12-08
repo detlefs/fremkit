@@ -19,6 +19,23 @@ public enum FenceMath {
         return projectOutside(p, edge: edge, safe: safe)
     }
 
+    /// How far from the point it was pushed back to a pointer may show up again before the push
+    /// counts as not having taken. One mouse event moves a few points, a fast flick a few dozen.
+    public static let missedPushDistance: CGFloat = 120
+
+    /**
+     Whether a pointer seen at `p` cannot have started from `pushedTo`, the point the fence last
+     sent it to: the push did not take, and the pointer is still where it was.
+
+     It happened on a real Mac: every move landed deep inside the Edge, every push sent the pointer
+     back under it, and the next move landed deep inside again. The pointer stayed on the panel
+     while the system reported it under, and the mouse seemed frozen.
+     */
+    public static func missedPush(_ p: CGPoint, pushedTo: CGPoint?) -> Bool {
+        guard let pushedTo else { return false }
+        return hypot(p.x - pushedTo.x, p.y - pushedTo.y) > missedPushDistance
+    }
+
     /**
      Where a resting cursor should be pushed back to, or nil when there is nothing to do.
 

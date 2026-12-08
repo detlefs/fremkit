@@ -10,6 +10,22 @@ final class FenceMathTests: XCTestCase {
     // A fictional display wrapping the Edge on every side, used to exercise the side projection.
     private let around = CGRect(x: 1000, y: -2000, width: 4000, height: 2500)
 
+    func testAMoveNearThePushIsNotAMissedPush() {
+        let pushedTo = CGPoint(x: 2725, y: -587)
+        // A mouse still pushed upward lands a few points into the Edge again: the push took.
+        XCTAssertFalse(FenceMath.missedPush(CGPoint(x: 2727, y: -592), pushedTo: pushedTo))
+        XCTAssertFalse(FenceMath.missedPush(CGPoint(x: 2725, y: -660), pushedTo: pushedTo))
+        XCTAssertFalse(FenceMath.missedPush(CGPoint(x: 2725, y: -900), pushedTo: nil))
+    }
+
+    func testAMoveDeepInsideTheEdgeAfterAPushIsAMissedPush() {
+        // The case seen on the owner's Mac: pushed under the Edge, seen again in its bottom bar
+        // and further up, as if the push had never happened.
+        let pushedTo = CGPoint(x: 2725, y: -587)
+        XCTAssertTrue(FenceMath.missedPush(CGPoint(x: 2740, y: -760), pushedTo: pushedTo))
+        XCTAssertTrue(FenceMath.missedPush(CGPoint(x: 3100, y: -620), pushedTo: pushedTo))
+    }
+
     func testPointOutsideEdgeIsLeftAlone() {
         XCTAssertNil(FenceMath.clamp(CGPoint(x: 100, y: 100), edge: edge, last: nil, safe: primary))
         XCTAssertNil(FenceMath.clamp(CGPoint(x: 5000, y: -700), edge: edge,
