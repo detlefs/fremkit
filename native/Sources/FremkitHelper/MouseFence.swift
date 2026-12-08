@@ -54,6 +54,14 @@ final class MouseFence {
     private var wantsRunning = false
     private var retryTimer: Timer?
 
+    /// Where the tap last pushed the pointer to, while it keeps landing on the Edge; nil once a
+    /// move lands outside it.
+    private var pushedTo: CGPoint?
+    /// Pushes in a row after which the pointer showed up far from where it was sent.
+    private var missedPushes = 0
+    /// The point the next deferred push warps to; see `push(to:)`.
+    private var pendingPush: CGPoint?
+
     private(set) var isRunning = false
 
     private(set) var state: FenceState = .off {
@@ -103,6 +111,9 @@ final class MouseFence {
         stopPatrol()
         // Whether or not the tap ever came up: the patrol writes `last` too.
         last = nil
+        pushedTo = nil
+        missedPushes = 0
+        pendingPush = nil
 
         guard isRunning else {
             state = .off
@@ -217,7 +228,59 @@ final class MouseFence {
                                              safe: safe,
                                              driven: cursorIsDriven()) else { return }
         last = clamped
-        warpCursor(to: clamped)
+        Self.warp(to: clamped)
+    }
+
+    // MARK: - Pushing the pointer back
+
+    /**
+     Moves the pointer to `point` and ties it to the mouse again.
+
+     Not `warpCursor(to:)`, which unties the mouse for the duration of the warp. On the owner's Mac
+     the fence's pushes stopped taking with it: the system reported the pointer where it had been
+     sent while the pointer itself, and every move the tap saw, stayed on the Edge. A warp followed
+     by re-tying the mouse is what put it back. Re-tying also lifts the short pause the system
+     puts on the mouse after a warp, so the pointer does not stall under the Edge.
+     */
+    private static func warp(to point: CGPoint) {
+        let warped = CGWarpMouseCursorPosition(point)
+        let tied = CGAssociateMouseAndMouseCursorPosition(1)
+        if warped != .success || tied != .success {
+            NSLog("fremkit: fence push to (%.0f, %.0f) failed: warp %d, associate %d",
+                  point.x, point.y, warped.rawValue, tied.rawValue)
+        }
+    }
+
+    /**
+     Pushes the pointer to `point` once the tap callback has returned.
+
+     The window server waits for the callback before it delivers the event, and each warp is a
+     round trip to it: three of them per mouse event made the mouse crawl, and a warp made in the
+     middle of an event's delivery may be overtaken by that very event. The event itself already
+     carries `point`; the warp follows it, and a burst of moves gives one warp to the latest point.
+     */
+    private func push(to point: CGPoint) {
+        let scheduled = pendingPush != nil
+        pendingPush = point
+        guard !scheduled else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let point = self.pendingPush else { return }
+            self.pendingPush = nil
+            Self.warp(to: point)
+        }
+    }
+
+    /// Counts the pushes that did not take, and says so once per episode.
+    private func notePush(from location: CGPoint) {
+        guard FenceMath.missedPush(location, pushedTo: pushedTo) else {
+            missedPushes = 0
+            return
+        }
+        missedPushes += 1
+        if missedPushes == 3 {
+            NSLog("fremkit: fence pushes are not taking: the pointer is at (%.0f, %.0f) after being sent to (%.0f, %.0f)",
+                  location.x, location.y, pushedTo?.x ?? 0, pushedTo?.y ?? 0)
+        }
     }
 
     /// The bounds of every active display, the Edge included, in global coordinates.
@@ -252,13 +315,17 @@ final class MouseFence {
         let safe = CGDisplayBounds(CGMainDisplayID())
         guard let clamped = FenceMath.clamp(location, edge: edge, last: last, safe: safe) else {
             last = location
+            pushedTo = nil
+            missedPushes = 0
             return Unmanaged.passUnretained(event)
         }
 
+        notePush(from: location)
         // Remember where the pointer was pushed back to, so the next event inside the Edge clamps
         // to this point instead of taking the cold fallback a second time.
         last = clamped
-        warpCursor(to: clamped)
+        pushedTo = clamped
+        push(to: clamped)
         event.location = clamped
         return Unmanaged.passUnretained(event)
     }

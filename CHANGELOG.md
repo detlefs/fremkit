@@ -48,6 +48,9 @@ tagged `vX.Y.Z`.
   - A touch on the Edge moves the pointer there and hides it, and its end puts the pointer back.
   - When that end never arrived (the Mac fell asleep, or the panel reconnected, mid-touch), the pointer stayed on the Edge, hidden, and the mouse's clicks landed on the dashboard.
   - Such a touch now ends by itself after four seconds without news, and at once when the panel closes or the Mac wakes.
+- **The mouse no longer freezes against the Edge.**
+  - The pointer could stay stuck on the Edge while the mouse barely moved it, until something put it back by hand.
+  - Fremkit now pushes the pointer off the Edge without slowing every move of the mouse, in a way that holds.
 - **Claude sessions: pins survive a restart of the Mac.**
   - After a restart, Fremkit came back before your terminals did, found no Claude Code running and let every pin go.
   - A pinned session whose Claude Code closed now keeps its pin, and gets it back, at its place, when you resume it.

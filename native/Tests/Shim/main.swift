@@ -44,6 +44,8 @@ let suites: [(String, () -> XCTestCase, [TestMethod])] = [
         ("testTwoTapsFarApartInSpaceAreTwoSingleTaps", { ($0 as! GestureEngineTests).testTwoTapsFarApartInSpaceAreTwoSingleTaps() }),
     ]),
     ("FenceMathTests", { FenceMathTests() }, [
+        ("testAMoveNearThePushIsNotAMissedPush", { ($0 as! FenceMathTests).testAMoveNearThePushIsNotAMissedPush() }),
+        ("testAMoveDeepInsideTheEdgeAfterAPushIsAMissedPush", { ($0 as! FenceMathTests).testAMoveDeepInsideTheEdgeAfterAPushIsAMissedPush() }),
         ("testPointOutsideEdgeIsLeftAlone", { ($0 as! FenceMathTests).testPointOutsideEdgeIsLeftAlone() }),
         ("testPointInsideEdgeReturnsLastKnownOutsidePosition", { ($0 as! FenceMathTests).testPointInsideEdgeReturnsLastKnownOutsidePosition() }),
         ("testLastPositionInsideEdgeIsIgnoredAndTheEdgeIsProjected", { ($0 as! FenceMathTests).testLastPositionInsideEdgeIsIgnoredAndTheEdgeIsProjected() }),
