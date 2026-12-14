@@ -115,6 +115,12 @@ describe('network provider', () => {
     expect(second.history).toEqual([[0, 0], [100_000, 30_000]])
   })
 
+  it('asks netstat for numeric addresses, so no name lookup can stall the poll', async () => {
+    const exec = fakeExec({ rx: 1, tx: 1 })
+    await createNetworkProvider(exec).poll!()
+    expect(exec).toHaveBeenCalledWith('/usr/sbin/netstat', ['-ibn'])
+  })
+
   it('drops a delta when the counters go backwards, and caps the history', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))

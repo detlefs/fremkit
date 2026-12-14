@@ -30,7 +30,7 @@ export function parseDefaultInterface(output: string): string | null {
 }
 
 /**
- * Cumulative byte counters for one interface, from `netstat -ib`.
+ * Cumulative byte counters for one interface, from `netstat -ibn`.
  *
  * Only the `<Link#n>` row is read: the same interface is listed again per address family, with the
  * very same counters, so summing every row would multiply the throughput by three or four. The
@@ -132,7 +132,11 @@ export function createNetworkProvider(exec: Exec = execCommand): Provider<Networ
         return { iface: null, kind: 'other', downBps: 0, upBps: 0, history }
       }
 
-      const counters = parseNetstatBytes(await run('/usr/sbin/netstat', ['-ib']), iface)
+      // `-n`: without it netstat reverse-resolves every address it lists, and a link-local one on
+      // an interface that is down (Wi-Fi Aware's `nan0`) waits about five seconds for an answer
+      // that never comes. Piped, netstat prints nothing until it exits, so the exec timeout killed
+      // it with no output and every poll reported zero.
+      const counters = parseNetstatBytes(await run('/usr/sbin/netstat', ['-ibn']), iface)
       const at = Date.now()
       let downBps = 0
       let upBps = 0

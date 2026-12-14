@@ -10,6 +10,13 @@ Anything that changes what the dashboard, the admin or a widget can do gets a li
 (`package.json`, `server/package.json`, `ui/package.json`, `server/src/version.ts`) and is
 tagged `vX.Y.Z`.
 
+## Unreleased
+
+### Fixed
+- The Network widget showed 0 for download and upload on a Mac where looking up an address's name
+  is slow (a switched-off Wi-Fi Aware interface is enough). It now reads the counters without any
+  name lookup; the names were never shown anyway.
+
 ## 0.5.3 — 2026-11-21
 
 ### Added
