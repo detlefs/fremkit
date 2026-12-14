@@ -64,6 +64,9 @@ tagged `vX.Y.Z`.
   - The widget showed that account's 5 hours at 0 % and never showed its Fable limit.
   - It now shows each model's limit in its own column, and in the bar it takes the place of the 5 hours on a plan without one.
   - This needs the account usage turned on: the status line does not report model limits.
+- **Network: the download and upload rates no longer stay at 0 on some Macs.**
+  - Where looking up an address's name is slow (a switched-off Wi-Fi Aware interface is enough), reading the counters took too long and every poll reported 0.
+  - The counters are now read without any name lookup; the names were never shown anyway.
 
 ## 0.5.3 — 2026-11-21
 
