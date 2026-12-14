@@ -19,6 +19,7 @@ export const CONTRIBUTORS: readonly Person[] = [
   { handle: 'FlorianBruniaux', github: 'FlorianBruniaux' },
   { handle: 'mcouzinet', github: 'mcouzinet' },
   { handle: 'LivioGama', github: 'LivioGama' },
+  { handle: 'detlefs', github: 'detlefs' },
 ]
 
 export const REPOSITORY = 'https://github.com/fdussert/fremkit'

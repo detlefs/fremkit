@@ -610,8 +610,8 @@ limits, and how to report a problem: **[SECURITY.md](SECURITY.md)**.
 ## Credits and trademarks
 
 Fremkit is written by [usul](https://github.com/fdussert), with
-[FlorianBruniaux](https://github.com/FlorianBruniaux), [mcouzinet](https://github.com/mcouzinet) and
-[LivioGama](https://github.com/LivioGama).
+[FlorianBruniaux](https://github.com/FlorianBruniaux), [mcouzinet](https://github.com/mcouzinet),
+[LivioGama](https://github.com/LivioGama) and [detlefs](https://github.com/detlefs).
 The widgets and themes on the registry name their own authors on their cards. The admin's
 **Settings → About** lists the same people, from `ui/src/shared/credits.ts`.
 
