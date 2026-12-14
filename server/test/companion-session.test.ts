@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CompanionSession, META_PUBLISH_MS } from '../src/companion/session.js'
 import { CompanionDev } from '../src/companion/dev.js'
-import type { MusicTrack, ServerMessage, TabMeta } from '../src/companion/protocol.js'
-import type { CompanionMusicHandler } from '../src/companion/session.js'
+import type { ServerMessage, TabMeta } from '../src/companion/protocol.js'
 
 const META: TabMeta = { title: 'A video', host: 'video.example.com', currentTime: 12, duration: 300, paused: false, muted: false, volume: 1 }
 const SDP = 'v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\na=candidate:1 1 udp 2122260223 127.0.0.1 54321 typ host\r\n'
@@ -12,7 +11,7 @@ const R = (n: number) => `00000000-0000-4000-8000-00000000000${n}`
 const TOKEN = 'a'.repeat(43)
 const INSTALL = '0b7d1c2e-4f5a-4b6c-8d7e-9f0a1b2c3d4e'
 
-function setup(opts: { canShare?: boolean; paired?: number; fremdevEnabled?: () => boolean; music?: CompanionMusicHandler } = {}) {
+function setup(opts: { canShare?: boolean; paired?: number; fremdevEnabled?: () => boolean } = {}) {
   let time = 1_000_000
   const sent: Array<{ to: string; msg: ServerMessage }> = []
   let changes = 0
@@ -23,7 +22,6 @@ function setup(opts: { canShare?: boolean; paired?: number; fremdevEnabled?: () 
     canShare: () => opts.canShare ?? true,
     pairedCount: () => opts.paired ?? 2,
     ...(opts.fremdevEnabled ? { fremdevEnabled: opts.fremdevEnabled } : {}),
-    ...(opts.music ? { music: opts.music } : {}),
   })
   const hello = (device: string, extra: object = {}) => {
     session.connect(device, `Browser ${device}`)
@@ -46,7 +44,7 @@ describe('CompanionSession', () => {
   it('answers hello with ready, and counts connected and paired extensions', () => {
     const t = setup({ paired: 3 })
     t.hello('a')
-    expect(t.to('a')).toEqual([{ type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: true, shotView: true, fremmusic: true } }])
+    expect(t.to('a')).toEqual([{ type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: true, shotView: true } }])
     expect(t.session.snapshot()).toEqual({
       protocol: 2,
       extensions: { connected: 1, paired: 3 },
@@ -137,7 +135,7 @@ describe('CompanionSession', () => {
   it('a protocol it does not speak gets ready with its own version, then every share is refused', () => {
     const t = setup()
     t.hello('a', { protocol: 3 })
-    expect(t.to('a')).toEqual([{ type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: true, shotView: true, fremmusic: true } }])
+    expect(t.to('a')).toEqual([{ type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: true, shotView: true } }])
     t.clear()
     t.start('a')
     expect(t.to('a')).toEqual([{ type: 'tab.refused', sessionId: S1, reason: 'protocol' }])
@@ -302,7 +300,7 @@ describe('CompanionSession', () => {
     t.clear()
     t.hello('a', { session: { sessionId: S1, meta: META } })
     expect(t.to('a')).toEqual([
-      { type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: true, shotView: true, fremmusic: true } },
+      { type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: true, shotView: true } },
       { type: 'tab.accepted', sessionId: S1 },
       { type: 'tab.view', receiverId: R(1) },
     ])
@@ -312,7 +310,7 @@ describe('CompanionSession', () => {
     t.session.disconnect('a')
     t.clear()
     t.hello('a', { session: { sessionId: S1, meta: META } })
-    expect(t.to('a')).toEqual([{ type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: true, shotView: true, fremmusic: true } }, { type: 'tab.accepted', sessionId: S1 }])
+    expect(t.to('a')).toEqual([{ type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: true, shotView: true } }, { type: 'tab.accepted', sessionId: S1 }])
     expect(t.session.snapshot().tab.offers).toEqual({ [R(1)]: SDP })
   })
 
@@ -322,7 +320,7 @@ describe('CompanionSession', () => {
     t.start('a', S1)
     t.clear()
     t.hello('b', { session: { sessionId: S2, meta: META } })
-    expect(t.to('b')).toEqual([{ type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: true, shotView: true, fremmusic: true } }, { type: 'tab.stop' }])
+    expect(t.to('b')).toEqual([{ type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: true, shotView: true } }, { type: 'tab.stop' }])
     expect(t.to('a')).toEqual([])
     expect(t.session.snapshot().tab.sessionId).toBe(S1)
   })
@@ -490,70 +488,7 @@ describe('CompanionSession tab.meta throttle', () => {
   it('greets with Fremplay on, which a released extension still reads', () => {
     const t = setup({ fremdevEnabled: () => false })
     t.hello('a')
-    expect(t.to('a')).toEqual([{ type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: false, shotView: true, fremmusic: true } }])
-  })
-
-  it('greets with Fremmusic on whether Fremdev is on or off', () => {
-    for (const fremdev of [true, false]) {
-      const t = setup({ fremdevEnabled: () => fremdev })
-      t.hello('a')
-      const ready = t.to('a')[0]
-      expect(ready.type === 'ready' && ready.modules?.fremmusic).toBe(true)
-    }
-  })
-
-  describe('Fremmusic routing', () => {
-    const TRACK: MusicTrack = {
-      tabId: 12, startedAt: 1_000, host: 'music.example.com', title: 'A song', artist: 'An artist', album: '',
-      artwork: 'https://img.example.com/cover.jpg', playing: true, position: 3, duration: 200, rate: 1, readAt: 1_000,
-      actions: ['play', 'pause'],
-    }
-    function music() {
-      const calls: unknown[][] = []
-      const handler: CompanionMusicHandler = {
-        connect: (id) => { calls.push(['connect', id]) },
-        onState: (id, track) => { calls.push(['onState', id, track]) },
-        forget: (id) => { calls.push(['forget', id]) },
-      }
-      return { handler, calls }
-    }
-
-    it('tells the music handler of a hello, each state, a disconnect and a revocation', () => {
-      const m = music()
-      const t = setup({ music: m.handler })
-      t.hello('a')
-      t.session.onMessage('a', { type: 'music.state', track: TRACK })
-      t.session.onMessage('a', { type: 'music.state', track: null })
-      t.session.disconnect('a')
-      t.hello('b')
-      t.session.revoke('b')
-      expect(m.calls).toEqual([
-        ['connect', 'a'],
-        ['onState', 'a', TRACK],
-        ['onState', 'a', null],
-        ['forget', 'a'],
-        ['connect', 'b'],
-        ['forget', 'b'],
-      ])
-    })
-
-    it('hears no state from an install that speaks another protocol, and forgets it', () => {
-      const m = music()
-      const t = setup({ music: m.handler })
-      t.session.connect('a', 'Browser a')
-      t.session.onMessage('a', { type: 'hello', token: TOKEN, installId: INSTALL, protocol: 1 })
-      t.session.onMessage('a', { type: 'music.state', track: TRACK })
-      expect(m.calls).toEqual([['forget', 'a']])
-    })
-
-    it('is a no-op without a music handler', () => {
-      const t = setup()
-      t.hello('a')
-      t.clear()
-      expect(() => t.session.onMessage('a', { type: 'music.state', track: TRACK })).not.toThrow()
-      expect(t.sent).toEqual([])
-      t.session.disconnect('a')
-    })
+    expect(t.to('a')).toEqual([{ type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: false, shotView: true } }])
   })
 
   describe('with Fremdev off on its own (labs.fremdev)', () => {
@@ -562,12 +497,12 @@ describe('CompanionSession tab.meta throttle', () => {
       const t = setup({ fremdevEnabled: () => fremdev })
       t.hello('a')
       t.hello('b')
-      expect(t.to('a')).toEqual([{ type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: false, shotView: true, fremmusic: true } }])
+      expect(t.to('a')).toEqual([{ type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: false, shotView: true } }])
       t.clear()
       fremdev = true
       t.session.switched()
-      expect(t.to('a')).toEqual([{ type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: true, shotView: true, fremmusic: true } }])
-      expect(t.to('b')).toEqual([{ type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: true, shotView: true, fremmusic: true } }])
+      expect(t.to('a')).toEqual([{ type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: true, shotView: true } }])
+      expect(t.to('b')).toEqual([{ type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: true, shotView: true } }])
     })
 
     it('leaves a running share alone when it turns, Fremplay being always on', () => {
@@ -578,7 +513,7 @@ describe('CompanionSession tab.meta throttle', () => {
       t.clear()
       fremdev = false
       t.session.switched()
-      expect(t.to('a')).toEqual([{ type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: false, shotView: true, fremmusic: true } }])
+      expect(t.to('a')).toEqual([{ type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: false, shotView: true } }])
       expect(t.session.snapshot().tab.state).toBe('sharing')
     })
   })
@@ -602,12 +537,12 @@ describe('CompanionSession with Fremdev', () => {
     let on = true
     const t = withDev({ enabled: () => on })
     t.hello('a', { modules: ['fremplay', 'fremdev'] })
-    expect(t.sent).toEqual([{ to: 'a', msg: { type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: true, shotView: true, fremmusic: true } } }])
+    expect(t.sent).toEqual([{ to: 'a', msg: { type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: true, shotView: true } } }])
     t.sent.length = 0
     t.devChanged.mockClear()
     on = false
     t.session.switched()
-    expect(t.sent).toEqual([{ to: 'a', msg: { type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: false, shotView: true, fremmusic: true } } }])
+    expect(t.sent).toEqual([{ to: 'a', msg: { type: 'ready', protocol: 2, modules: { fremplay: true, fremdev: false, shotView: true } } }])
     // The dev channel is published again: its snapshot now says the switch is off.
     expect(t.devChanged).toHaveBeenCalled()
   })

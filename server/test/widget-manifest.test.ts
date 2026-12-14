@@ -284,11 +284,6 @@ describe('channels a manifest may not ask for', () => {
     expect(builtinOnlyChannels({ ...m, commands: [] })).toEqual(['brightness'])
   })
 
-  it('keeps Fremmusic\'s channels to built-in widgets, by family', () => {
-    const m = ManifestSchema.parse({ ...base, subscriptions: ['companion:music', 'companion:music:cover'], commands: ['companion:music'] })
-    expect(builtinOnlyChannels(m)).toEqual(['companion'])
-  })
-
   it('names the reason', () => {
     const parsed = ManifestSchema.safeParse({ ...base, subscriptions: ['config'] })
     expect(parsed.success).toBe(false)

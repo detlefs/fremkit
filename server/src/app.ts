@@ -97,7 +97,6 @@ import { DeviceService } from './devices/service.js'
 import { deviceRoutes } from './devices/routes.js'
 import { REMOTE_PORT } from './devices/listener.js'
 import type { Advertiser } from './devices/bonjour.js'
-import { createArtworkCache } from './companion/artwork.js'
 import { createCompanion, type Companion } from './companion/index.js'
 import { COMPANION_SERVERS_CHANNEL, createServersProvider } from './companion/servers/provider.js'
 import { PairingViewers } from './companion/viewers.js'
@@ -691,9 +690,6 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     seen: () => pairingViewers.seen(),
     // A demo never writes this Mac's clipboard nor plays on it: Fremdev's report, shot and sound go nowhere.
     ...(demo ? { pasteboard: demoPasteboard, imageClipboard: demoImageClipboard, shotSound: demoShotSound } : {}),
-    // Nor does it fetch a cover: Fremmusic's channel shows a fixed track, and a cover a real browser
-    // might still name goes to the demo's network, which answers no image host.
-    ...(demo ? { demo: true, artwork: createArtworkCache({ fetch: demoPublicFetch(), isPrivate: async () => false }) } : {}),
   })
 
   if (opts.uiDist && (await access(opts.uiDist).then(() => true, () => false))) {

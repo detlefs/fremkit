@@ -60,15 +60,6 @@ button.switch:focus-visible { outline: 2px solid var(--accent-hi); outline-offse
 .devtabs button { flex: none; height: 30px; padding: 0 10px; font-size: 12px; }
 .devtabs button.done { color: var(--ok); border-color: var(--ok); }
 .devtabs button.failed { color: var(--danger); border-color: var(--danger); }
-/* Fremmusic: the note icon, lit while on, and the tab's track as the page's media session names it. */
-.micon.music { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b93a0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18V5l12-2v13'/%3E%3Ccircle cx='6' cy='18' r='3'/%3E%3Ccircle cx='18' cy='16' r='3'/%3E%3C/svg%3E"); }
-.micon.music.on { background-color: var(--accent); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b0d10' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18V5l12-2v13'/%3E%3Ccircle cx='6' cy='18' r='3'/%3E%3Ccircle cx='18' cy='16' r='3'/%3E%3C/svg%3E"); }
-.track { display: flex; gap: 10px; align-items: center; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; min-width: 0; }
-.track > div { min-width: 0; }
-#fremmusictitle, #fremmusicartist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.track .playing, .track .paused { flex: none; width: 8px; height: 8px; border-radius: 50%; }
-.track .playing { background: var(--accent); }
-.track .paused { background: var(--dim); }
 .check { display: flex; align-items: center; gap: 6px; color: var(--muted); cursor: pointer; }
 .check input { margin: 0; accent-color: var(--accent); }
 footer { display: flex; justify-content: space-between; padding: 10px 14px 12px; border-top: 1px solid var(--border); }

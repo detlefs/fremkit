@@ -4,18 +4,12 @@ Fremkit Companion is a browser extension that sends the **video** playing in a b
 Fremplay widget on your Edge, and gives you touch controls for it there: play and pause, seek
 10 seconds, volume, mute, fill the tile, bring the tab back, stop.
 
-It has three modules, all optional:
+It has two modules, both optional: **Fremplay** (above) and **Fremdev**, which shows the errors of your
+development tabs on the Edge (see [Fremdev](#fremdev-your-development-tabs)). Nothing in Fremkit
+needs the extension except the Fremplay and Fremdev widgets, which show how to get it until an
+extension is linked.
 
-- **Fremplay** (above).
-- **Fremmusic**, which shows what a music tab is playing on the Edge, with its controls.
-  It reads the page's media session, or failing that its playing audio or video element (see [Fremmusic](#fremmusic-the-music-of-a-tab)).
-- **Fremdev**, which shows the errors of your development tabs on the Edge (see [Fremdev](#fremdev-your-development-tabs)).
-
-Nothing in Fremkit needs the extension except the Fremplay, Fremmusic and Fremdev widgets.
-Each one shows how to get it until an extension is linked.
-
-Fremplay, Fremmusic and pairing are always on.
-Fremdev is **experimental** for now, behind its own experimental
+Fremplay and pairing are always on. Fremdev is **experimental** for now, behind its own experimental
 switch, **Fremdev**: in the admin, open **Settings → About**, click the version number seven times (or
 focus it and press Enter seven times), and tick **Fremdev (development tabs)** under **Experimental
 features**. Until then the admin leaves Fremdev out of the widget library and the bar's list, and a
@@ -25,7 +19,7 @@ Fremdev widget already placed stays on the admin's canvas, greyed and labelled *
 ## What you need
 
 - A Chromium browser: Chrome, Edge, Brave or Arc. Firefox and Safari are not supported.
-- Fremkit running, and a screen with the Fremplay or the Fremmusic widget on a page.
+- Fremkit running, and a screen with the Fremplay widget on a page.
 
 ## Install
 
@@ -163,198 +157,6 @@ pressing the button lets the browser ask you to allow it. The extension cannot l
 before you do, so check the name: unless the share starts and that site's frame holds a video, the
 extension gives the permission back as the attempt ends. A grant is per site, and you can revoke it
 at any time in `chrome://extensions`. The extension asks for no access to every site at install.
-
-## Fremmusic: the music of a tab
-
-Fremmusic is the extension's third module (extension version 0.3.0).
-It shows on the Edge what a music tab in your browser is playing, in the built-in `fremmusic` widget.
-It reads what the page declares to the browser as its media session (the MediaSession API), or, failing that, its playing `<audio>` or `<video>` element.
-So it works on YouTube Music, Spotify on the web, Deezer, SoundCloud, a radio site…, with no per-site code.
-
-- No sound leaves the browser: Fremmusic carries the track's details and the Edge's taps, never audio.
-- It is not experimental: there is no switch in Fremkit, only the extension's own.
-- The `spotify` widget (the Spotify desktop app) is a separate widget and stays as it is.
-  Use one, the other, or both.
-
-### The popup
-
-The popup has a **Fremmusic** card with a switch, on by default.
-Turned off, nothing is followed; the list of sites and Chrome's grants are kept.
-
-Opening the popup lets it look at the tab it was opened on.
-That look uses the `activeTab` grant that the click on the extension gives.
-It is a one-shot, read-only probe in the tab's top frame.
-The probe reads only the media session's title, artist and playback state, and whether an `<audio>` or `<video>` element is playing or has played.
-It reads nothing else.
-An incognito tab is not looked at, nor one of Fremkit's own pages (ports 4242 and 4243 on this Mac): neither is ever sent.
-
-- With no media in the tab, the card says *Aucune musique dans cet onglet* / *No music in this tab* and offers nothing.
-- With media, the card shows the title and the artist, playing or paused, and up to two buttons.
-
-**Afficher sur l'Edge** / **Show on the Edge** is the manual send:
-
-- It works on any site, with no new permission: the popup's click is the grant.
-- The extension puts its scripts into the tab's top frame, and the tab is followed from then on.
-- Once the tab is followed, the button is hidden.
-- A route change inside the page (the next track of a single-page music site) keeps it.
-- A reload, or another page in that tab, drops it: the grant ends with the document.
-  The extension checks this by asking its script in the tab whether the document it was sent from still runs it.
-- The popup says so: *Reloading the tab removes it from the Edge; "Always show this site" keeps it.*
-
-**Toujours afficher ce site** / **Always show this site** lists the tab's site:
-
-- Chrome asks you for that exact host, over `http` and `https`, and nothing wider.
-- From then on, any tab on that host that has media is followed with no click, across reloads and browser restarts.
-- Its frames from the same host are followed too.
-  A player embedded from another site is not.
-  With several frames that have a track, the tab shows the last one heard from that plays, else the last one heard from.
-- If Chrome's prompt closes the popup, the extension still lists the site when you allow it within a minute.
-- The button is not shown for a site already listed, or for one that cannot be listed (see below).
-
-### The music sites
-
-The extension's options page has a **Sites de musique** / **Music sites** section beside Fremdev's development hosts.
-It is empty by default.
-
-- **Add** takes a host (`music.example.com`) or a pattern with one `*` in its first label (`*.radio.example.org`).
-  It asks Chrome for that pattern's origins only.
-- The rules are those of Fremdev's patterns, from the same code.
-- A wildcard needs at least three labels (`*.example.com`, not `*.com`).
-- Refused:
-  - a wildcard over a common public suffix (`*.co.uk`);
-  - a wildcard over numeric labels (an IP range);
-  - a loopback, `.localhost` or `.test` host;
-  - a port;
-  - more than one `*`.
-- As a safety net, whatever the patterns say, the scripts are registered with Fremkit's own ports (4242 and 4243) on the loopback hosts excluded, as Fremdev's are.
-- **Remove** takes the site off the list.
-  It gives Chrome back only the origins Fremmusic itself asked for.
-  An origin that was already granted when the site was added (by Fremdev or by Fremplay) stays granted.
-  An origin that another music site, a Fremdev pattern or a Fremdev built-in host still covers stays granted too.
-
-### Which tab the Edge shows
-
-- Incognito tabs are never followed.
-- The tab Fremplay is sharing is never chosen.
-- Of the other followed tabs with a track, the Edge shows the one that most recently started playing, across every linked browser.
-- A tab that pauses stays shown until another one starts.
-  Its last track stays on screen, paused, while the tab is open and on that page.
-- A listed site's tab that reloads, or loads another page, shows the new page's track: nothing until that page declares one.
-- When the shown tab closes or drops off, the next most recent one takes over.
-  With none, the widget says *Rien en lecture* / *Nothing playing*.
-
-### What is read in the tab
-
-In a followed tab, a small script runs in the page's own world.
-It reads what the page tells its media session:
-
-- the metadata (title, artist, album, cover);
-- the playback state and the position;
-- the actions the page handles (play, pause, previous, next, seek).
-
-It keeps the page's own handlers, calling the page's code first, and runs the Edge's taps through them.
-
-Failing that, it reads one of the page's audio or video elements: the one playing, else the one that last played, else the first one in the page.
-From that element it reads only whether it plays, its current time, its duration and its playback rate.
-It can play it, pause it and seek it, and does nothing else with it.
-
-- The element stands in for whatever the media session does not say: the playback state when the page declares none, and the position when the page sets no position state.
-- A manual send comes after the page has set its handlers.
-  Until the page sets them again (most music sites do at each track change), play, pause and seeking go to the element.
-- Previous and next show only once the page has set their handlers.
-
-Nothing else in the page is read.
-The page can forge its own reports.
-That only changes what the Edge shows for that tab: the extension takes the tab from Chrome.
-
-### What leaves the tab
-
-For the one tab it shows, each browser sends Fremkit, over its authenticated socket to `127.0.0.1:4242`:
-
-- the site's host, never the page's URL;
-- the title, the artist and the album, each clipped to 256 characters;
-- the cover, as an `https:` URL (2 048 characters at most), or as a `data:` image the page itself declared (JPEG, PNG, WebP, GIF or AVIF, 48 000 characters at most);
-- whether it plays, the position, the duration and the playback rate;
-- the actions the site supports.
-
-Any other cover (`http:`, `blob:`, an SVG, a larger image) is left out, and the widget shows its placeholder.
-A page's reports go out at most four times a second, and a change of the position alone at most once a second.
-Nothing is sent while Fremmusic is off.
-
-### The cover
-
-A widget may show `data:` images, and no image from another host.
-So the Fremkit server fetches an `https:` cover itself, once while it stays among the last 16 covers:
-
-- through `publicFetch`, which never connects to a private address;
-- `https` only, at every hop, with at most 3 redirects;
-- no cookie and no referrer;
-- JPEG, PNG, WebP, GIF or AVIF only, 1 MB at most, 5 seconds at most.
-
-It keeps the last 16 covers in memory (a failure too, so a broken cover is asked once), and the cover on screen is never pushed out.
-Only the cover on screen is fetched, at most two at once: a cover that is no longer shown by the time its turn comes is never fetched.
-It publishes the cover as a `data:` URL on a channel of its own, `companion:music:cover`, so the track's position can move every second without carrying the image.
-A cover that fails shows the placeholder.
-
-This fetch is the one network request Fremmusic makes.
-It goes to the address the page gave for the cover (https only, never a private address; up to 3 redirects).
-A `data:` cover is passed on as it is, with no fetch.
-
-### Server side
-
-- The track is published on `companion:music`, at most four times a second, and the cover on `companion:music:cover`.
-- Both channels are local-only and built-in-only, like `companion`: paired devices and registry widgets never receive them.
-- Everything the extension sends is checked by a strict schema.
-- The widget's commands are `play`, `pause`, `previous`, `next`, `seek` (a position in seconds) and `focus`.
-  They are taken from this Mac only, never from a paired device.
-- A command names the track it was tapped on.
-  When that track is no longer the one shown, the command is refused (*Ce morceau n'est plus affiché.* / *That track is no longer shown.*) and never redirected to another tab.
-- `focus` brings the tab forward in its browser, and the browser's window to the front.
-  If macOS keeps the browser behind another application, that is a known limit.
-
-### The widget
-
-- The cover, the title, the artist and the album, a progress bar, and the site's host in small type.
-- Previous, play or pause, and next, each only if the site supports it.
-- The progress bar shows when the position and the duration are known.
-  A tap on it seeks there, when the site allows seeking.
-- A tap on the cover brings the tab forward.
-- In the bar (compact, 6 cells wide): the cover, the title and the play or pause button.
-  On a bar too thin for a 56 px button (56 px high or less; the thinnest bar is 40 px), it shows only the play or pause state on the cover.
-  On a bar narrower than 140 px, the title is left out.
-- Minimum size 8 × 4, default 16 × 5; no settings.
-
-It says what is missing when there is no track:
-
-- *Installez Fremkit Companion dans Chrome* / *Install Fremkit Companion in Chrome*: no extension is linked.
-- *Navigateur fermé ou extension inactive* / *Browser closed or extension inactive*: an extension is linked, but no browser has connected since Fremkit started.
-- *Rien en lecture* / *Nothing playing*: a browser has connected, and no followed tab has a track.
-- On a paired iPad or Android tablet: *Fremmusic ne s'affiche que sur l'Edge du Mac* / *Fremmusic only shows on the Mac's Edge*.
-
-### Fremmusic's limits
-
-- Only a site that declares its media session, or plays an `<audio>` or `<video>` element in the tab's top frame or a listed site's frame, shows anything.
-  A player in a frame from another site does not.
-- Without a media session, the widget has no title, no cover, and no previous or next.
-- No volume, queue, playlist, lyrics or like button.
-- A manual send ends with a reload; list the site to keep it.
-- Fremplay does not record the grants it gets for a player from another site.
-  When a Fremdev pattern that covered a music site's origins is removed, the music site takes those origins over.
-  Removing that music site later gives them back, even if Fremplay also used them.
-  Fremplay then asks again the next time it needs them.
-- A Fremdev wildcard that covered an exact music site stays granted after the music site is removed: giving back part of a wildcard would need a new prompt.
-  Revoke it in `chrome://extensions` if you want it gone.
-
-### Fremmusic's versions
-
-The protocol number stays `2`.
-Fremmusic is negotiated by capability.
-The extension lists `fremmusic` in its `hello` while Fremmusic is on, and sends `music.state` only when Fremkit's `ready` says `modules.fremmusic`.
-
-- Fremmusic needs a Fremkit that announces `modules.fremmusic`.
-- An older Fremkit keeps Fremplay and Fremdev, and the popup says *Mettez Fremkit à jour pour utiliser Fremmusic.* / *Update Fremkit to use Fremmusic.*
-- An older extension with a newer Fremkit simply has no Fremmusic.
-- The extension's permissions are those of 0.2.0: Fremmusic adds none at install.
 
 ## Fremdev: your development tabs
 
@@ -937,9 +739,8 @@ Fremdev needs a newer Fremkit; an old extension with a newer Fremkit simply has 
 ## Limits
 
 - Chromium browsers only.
-- Fremplay sends video only, never audio: the picture of the page's main video, which a page can
-  make as large as the whole tab.
-  Fremmusic sends no audio either, only the track's details (see [Fremmusic's limits](#fremmusics-limits)).
+- Video only, never audio: the picture of the page's main video, which a page can make as large
+  as the whole tab.
 - Video protected by DRM (some streaming services) is not promised to work: the browser may hand
   over a black picture.
 - If the server restarts during a share the video keeps playing, and the controls come back when
@@ -964,13 +765,6 @@ Fremdev needs a newer Fremkit; an old extension with a newer Fremkit simply has 
 - *"Fremplay and Fremkit speak different versions: update Fremkit"*
 - *"Update Fremkit to use Fremdev."* (popup; in French *"Mettez Fremkit à jour pour utiliser
   Fremdev."*) — the Fremkit you run predates Fremdev; Fremplay still works.
-- *"Update Fremkit to use Fremmusic."* (popup; in French *"Mettez Fremkit à jour pour utiliser Fremmusic."*) — the Fremkit you run predates Fremmusic.
-  Fremplay and Fremdev still work.
-- *The Fremmusic widget says "Nothing playing"* — one of these:
-  - the tab was sent by hand and has since reloaded (send it again, or press **Always show this site**);
-  - Fremmusic is off in the popup;
-  - the page has no media session and no playing audio or video element in a frame Fremmusic follows;
-  - the tab is incognito.
 - *The Fremdev widget shows no tab* — Fremdev is off in the popup, the tab's host is not a dev host
   (add it on the options page), or Chrome has not granted its origin. Tabs already open are hooked
   when you turn Fremdev on, add their host, or reload or update the extension: no reload of the

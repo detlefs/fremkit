@@ -328,28 +328,6 @@ describe('a paired socket', () => {
     registry.stop()
   })
 
-  it("refuses Fremmusic's track and cover to a paired socket, even with them on its screen", async () => {
-    const { hub, paired, registry, setPolicy } = pairedSetup()
-    const acted: unknown[] = []
-    registry.register({ channel: 'companion:music', intervalMs: 5000, commands: { next: async (p) => { acted.push(p); return { ok: true } } } })
-    registry.register({ channel: 'companion:music:cover', intervalMs: 5000 })
-    hub.broadcast('companion:music', { linked: true, track: { title: 'Song' } })
-    hub.broadcast('companion:music:cover', { key: 'k', artwork: 'data:image/png;base64,AAAA' })
-    setPolicy({ 'dev-a': { subscriptions: ['companion:music', 'companion:music:cover'], commands: ['companion:music'] } })
-    const socket = paired('dev-a')
-    socket.receive({ type: 'subscribe', channel: 'companion:music' })
-    socket.receive({ type: 'subscribe', channel: 'companion:music:cover' })
-    socket.receive({ type: 'command', id: 'c1', channel: 'companion:music', name: 'next', payload: {} })
-    await new Promise((r) => setTimeout(r, 0))
-    expect(socket.sent).toEqual([REFUSED, REFUSED, { ...REFUSED, id: 'c1' }])
-    expect(acted).toEqual([])
-    const local = new FakeSocket()
-    hub.attach(local, { loopback: true, paired: false })
-    local.receive({ type: 'subscribe', channel: 'companion:music:cover' })
-    expect(local.sent).toEqual([{ type: 'data', channel: 'companion:music:cover', data: { key: 'k', artwork: 'data:image/png;base64,AAAA' } }])
-    registry.stop()
-  })
-
   it('opens gif-board to a paired socket whose screen holds the GIF board, and to no other', async () => {
     const { hub, paired, registry, setPolicy } = pairedSetup()
     const copied: unknown[] = []

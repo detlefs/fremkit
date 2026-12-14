@@ -39,19 +39,10 @@ Fremkit turns a Corsair Xeneon Edge (a 2560 × 720 touch strip) into a widget da
   Chrome Web Store; loaded unpacked from here to work on it), which pairs with the server and sends a tab's video to `widgets/fremplay` over WebRTC.
   Its ID is fixed by the manifest `key`. Server side: `server/src/companion/`; the routes that
   skip the access secret are listed in `server/src/http/access.ts` (`COMPANION_ROUTES`). See
-  [docs/companion.md](docs/companion.md). It carries three modules:
-  - Fremplay (the video, above).
-  - Fremmusic: a music tab's now-playing on `companion:music`, its cover on `companion:music:cover`,
-    shown by the built-in `widgets/fremmusic`. Extension side `companion/fremmusic.js`,
-    `companion/fremmusic/` (hook, relay), `companion/lib/music*.js`; server side
-    `server/src/companion/music.ts`, and `artwork.ts` for the cover, which the server fetches through
-    `publicFetch` (Fremmusic's one network request).
-  - Fremdev: dev tabs' errors on `companion:dev`, shown by the built-in `widgets/fremdev`. Extension
-    side `companion/fremdev.js`, `companion/fremdev/`, `companion/lib/dev*.js`; server side
-    `server/src/companion/dev.ts`.
-
-  Fremmusic and Fremdev are negotiated by capability (`hello`/`ready` `modules`; `PROTOCOL` stays 2).
-  Fremmusic's host patterns are Fremdev's parser (`lib/musichosts.js` wraps `lib/devhosts.js`).
+  [docs/companion.md](docs/companion.md). It carries two modules: Fremplay and Fremdev (dev tabs'
+  errors on `companion:dev`, shown by the built-in `widgets/fremdev`; extension side
+  `companion/fremdev.js`, `companion/fremdev/`, `companion/lib/dev*.js`; server side
+  `server/src/companion/dev.ts`). Fremdev is negotiated by capability (`PROTOCOL` stays 2).
 - `ios/` — the iPad app, which shows a paired device's screen over the pinned TLS listener
   (4243). `ios/FremkitKit` is a Swift package holding everything that needs no UI — pairing
   links, the key pin, the connect order, the stored pairing, the app's state machine
@@ -404,7 +395,7 @@ Each line here was a real hole once. Break one only with the owner's explicit sa
 | change the marketplace | `server/src/marketplace/` (registry client, installer, consent), `ui/src/admin/marketplace.ts` and `MarketplacePanel.vue`, `docs/marketplace.md` |
 | add a connection type | **A coded type is the exception, and has to earn it.** One auth header on HTTP(S) is a `connection` the widget *declares* in its own manifest — no release of Fremkit per service; see `docs/writing-widgets.md`. Write code only for what a declaration cannot express: a session handshake, a protocol that is not HTTP, OAuth, a local binary. Nothing else counts — "it already has a provider" does not, and neither does "a picker would be nice" (a declared connection feeds no `pick`; the widget lists ids instead). Homey was coded and should not have been: two widgets on one Homey meant two connections, and a Homey invalidates the previous API key when a new one is issued, so the second key broke the first. If it does earn it: `server/src/connections/types/ics.ts` (simplest) or `github.ts` (fullest), register in `types/index.ts`, document in `docs/connections.md` |
 | add a provider | `server/src/providers/calendar.ts` (polling) or `shortcuts.ts` (commands only), register in `providers/index.ts` |
-| change the companion extension, Fremplay, Fremmusic or Fremdev | `companion/` (`fremmusic.js`, `fremmusic/`, `lib/music*.js`; `fremdev.js`, `fremdev/`, `lib/dev*.js`), `server/src/companion/` (`music.ts`, `artwork.ts`, `dev.ts`, `protocol.ts`; `servers/` for the server list and its kill and restart), `widgets/fremplay`, `widgets/fremmusic`, `widgets/fremdev`, `docs/companion.md` |
+| change the companion extension, Fremplay or Fremdev | `companion/` (`fremdev.js`, `fremdev/`, `lib/dev*.js`), `server/src/companion/` (`dev.ts`, `protocol.ts`; `servers/` for the server list and its kill and restart), `widgets/fremplay`, `widgets/fremdev`, `docs/companion.md` |
 | change the admin | `ui/src/admin/store.ts` (state), `Canvas.vue`/`EditOverlay.vue` (editing), `SettingsForm.vue` (setting types), `ConnectionsInspector.vue`; right-click menus in `ui/src/shared/ui/contextMenu.ts` + `ContextMenu.vue` and the menu builders beside the component that opens them |
 | change the settings window (a screen's settings, the app's) | `ui/src/admin/settings/SettingsWindow.vue` (sidebar, search), one `*Pane.vue` per pane beside it, `ui/src/admin/settingsWindow.ts` (the panes, the section → pane routing `revealSection` relies on, and the search index: a new field's label goes into `SETTINGS_INDEX` or the search will not find it). A long panel with a fixed header and expand/collapse all is `shared/ui/ScrollPanel.vue` |
 | add an editor command or shortcut | A command goes into the menu builder it belongs to (`canvasMenu.ts`, `menus.ts`): the ⌘K palette reads those menus (`paletteCommands.ts`), so it appears there too; only what no menu holds is written in `paletteCommands.ts`. A key goes into `ui/src/admin/shortcuts.ts`, which the key handler in `App.vue`, the `?` sheet and the menus' hints all read |

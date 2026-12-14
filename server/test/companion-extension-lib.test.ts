@@ -434,18 +434,6 @@ describe('protocol builders', () => {
     expect(m.volume).toBe(1)
     expect(ext.cleanMeta({ ...meta, duration: 1e9 }).duration).toBe(604800)
   })
-  it('builds a music.state the server accepts, with a track or none', () => {
-    expect(ext.musicState(null)).toEqual({ type: 'music.state', track: null })
-    expect(ext.musicState(undefined)).toEqual({ type: 'music.state', track: null })
-    const track = {
-      tabId: 3, startedAt: 1_000, host: 'radio.example.org', title: 'A song', artist: 'An artist', album: '',
-      artwork: 'https://img.example.com/cover.jpg', playing: false, position: 10, duration: null, rate: 1, readAt: 1_200,
-      actions: ['play', 'seek'],
-    }
-    expect(ext.musicState(track)).toEqual({ type: 'music.state', track })
-    expect(parseExtensionMessage(JSON.stringify(ext.musicState(track)))).toEqual({ type: 'music.state', track })
-    expect(parseExtensionMessage(JSON.stringify(ext.musicState(null)))).toEqual({ type: 'music.state', track: null })
-  })
   it('derives a host from a URL', () => {
     expect(ext.hostOf('https://www.example.com:8080/a?b')).toBe('www.example.com')
     expect(ext.hostOf('garbage')).toBe('unknown')

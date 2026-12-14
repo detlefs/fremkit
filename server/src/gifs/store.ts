@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { USER_AGENT } from '../version.js'
 import { resolvesToPrivate } from '../net/private.js'
 import { publicFetch, type PublicFetch } from '../net/pinned.js'
-import { readCapped } from '../net/readCapped.js'
 
 /** Largest GIF accepted. A reaction GIF is a few MB; this leaves room without filling a disk. */
 export const MAX_GIF_BYTES = 15 * 1024 * 1024
@@ -196,7 +195,7 @@ export class GifStore {
       if (!res.ok) throw new GifFetchError('unreachable')
       const declared = Number(res.headers.get('content-length'))
       if (Number.isFinite(declared) && declared > MAX_GIF_BYTES) throw new GifFetchError('tooLarge')
-      const body = await readCapped(res, MAX_GIF_BYTES, (code) => new GifFetchError(code))
+      const body = await readCapped(res, MAX_GIF_BYTES)
       if (!isGif(body)) throw new GifFetchError('notGif')
       return body
     } finally {
@@ -240,4 +239,24 @@ export class GifStore {
     }
     throw new GifFetchError('unreachable')
   }
+}
+
+/** Reads a body, refusing it as `tooLarge` past `max` bytes without reading the rest. */
+async function readCapped(res: Response, max: number): Promise<Buffer> {
+  const reader = res.body?.getReader()
+  if (!reader) return Buffer.alloc(0)
+  const chunks: Buffer[] = []
+  let total = 0
+  for (;;) {
+    let step: ReadableStreamReadResult<Uint8Array>
+    try { step = await reader.read() } catch { throw new GifFetchError('unreachable') }
+    if (step.done) break
+    total += step.value.byteLength
+    if (total > max) {
+      void reader.cancel().catch(() => {})
+      throw new GifFetchError('tooLarge')
+    }
+    chunks.push(Buffer.from(step.value))
+  }
+  return Buffer.concat(chunks)
 }

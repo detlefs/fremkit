@@ -15,10 +15,9 @@
  * (a version 1 extension), a second challenge or hello — closes the socket with 1008, which the
  * extension does not take for an unpairing: a newer or older extension the server cannot read
  * keeps its token. One exception, after hello only: a Fremdev message (`dev.tabs`, `modules`,
- * `ping`) or a Fremmusic `music.state` that fails its schema is dropped and the socket kept, a
- * `dev.tabs` keeping the rows that do parse (`parseAfterHello`): the socket also carries Fremplay's
- * share. A frame over the 64 KiB cap is refused by `ws` itself, with 1009, before any of it is
- * buffered.
+ * `ping`) that fails its schema is dropped and the socket kept, a `dev.tabs` keeping the rows that
+ * do parse (`parseAfterHello`): the socket also carries Fremplay's share. A frame over the 64 KiB
+ * cap is refused by `ws` itself, with 1009, before any of it is buffered.
  *
  * An upgrade whose `Origin` is not an allowed extension's (`companionOrigins`) is answered 403
  * before any socket exists. Of the
@@ -210,12 +209,12 @@ export async function companionSocket(app: FastifyInstance, opts: CompanionSocke
       const text = raw.toString('utf8')
 
       if (deviceId !== null) {
-        // After hello a Fremdev or Fremmusic message that does not parse is dropped, the socket
-        // kept (`parseAfterHello`); anything else that does not parse closes it, as before.
+        // After hello a Fremdev message that does not parse is dropped, the socket kept
+        // (`parseAfterHello`); anything else that does not parse closes it, as before.
         const after = parseAfterHello(text)
         if (after === null) return refuse()
-        // Never its content: a row is a page's title and errors, a track what the user listens to.
-        if (after.dropped > 0) req.log.debug({ dropped: after.dropped }, 'companion: dropped a module message it could not read')
+        // Never its content: a row is a page's title and errors.
+        if (after.dropped > 0) req.log.debug({ dropped: after.dropped }, 'companion: dropped a Fremdev message it could not read')
         if (after.msg === null) return
         const msg = after.msg
         if (msg.type === 'hello' || msg.type === 'challenge') return refuse()

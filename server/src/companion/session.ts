@@ -7,7 +7,7 @@
  */
 
 import type { CompanionDev } from './dev.js'
-import { isLocalSdp, PROTOCOL, type Control, type ExtensionMessage, type MusicTrack, type ServerMessage, type TabMeta } from './protocol.js'
+import { isLocalSdp, PROTOCOL, type Control, type ExtensionMessage, type ServerMessage, type TabMeta } from './protocol.js'
 
 /** Widget frames that may watch the share at once. */
 export const MAX_RECEIVERS = 4
@@ -49,19 +49,6 @@ export interface CompanionState {
   }
 }
 
-/**
- * Fremmusic's side of the session: told when an install says hello, each `music.state` it sends,
- * and when it goes (socket closed, unpaired, or a protocol this server does not speak).
- * `connect` and `forget` must be idempotent: `connect` runs again on each hello (a socket replaced
- * or a server restart), and `forget` fires on every disconnect, including ids that never said hello
- * or were already forgotten.
- */
-export interface CompanionMusicHandler {
-  connect(deviceId: string): void
-  onState(deviceId: string, track: MusicTrack | null): void
-  forget(deviceId: string): void
-}
-
 export interface CompanionSessionOptions {
   now?: () => number
   send: (deviceId: string, msg: ServerMessage) => void
@@ -78,8 +65,6 @@ export interface CompanionSessionOptions {
   fremdevEnabled?: () => boolean
   /** Fremdev, handed the hellos, the dev messages and the departures of this session's sockets. */
   dev?: CompanionDev
-  /** Fremmusic, handed the hellos, the `music.state`s and the departures; nothing when left out. */
-  music?: CompanionMusicHandler
 }
 
 interface Share {
@@ -106,7 +91,6 @@ export class CompanionSession {
   private readonly pairedCount: () => number
   private readonly fremdevEnabled: () => boolean
   private readonly dev: CompanionDev | null
-  private readonly music: CompanionMusicHandler | null
   /** Connected extensions: device id → name. */
   private readonly connected = new Map<string, string>()
   /** Extensions that said hello with a protocol this server does not speak. */
@@ -129,7 +113,6 @@ export class CompanionSession {
     this.pairedCount = opts.pairedCount ?? (() => 0)
     this.fremdevEnabled = opts.fremdevEnabled ?? (() => true)
     this.dev = opts.dev ?? null
-    this.music = opts.music ?? null
   }
 
   /**
@@ -148,11 +131,9 @@ export class CompanionSession {
    * reads `fremplay: false` as "turned off in Fremkit" (it was the `labs.companion` switch).
    * `fremdev` is Fremdev's own switch (`fremdevEnabled`), and its presence at all is what tells the
    * extension this server understands its dev messages; `shotView` that it takes `dev.shot` too.
-   * `fremmusic` is always there, with no switch on this side: it tells the extension this server
-   * takes `music.state`.
    */
   private ready(): ServerMessage {
-    return { type: 'ready', protocol: PROTOCOL, modules: { fremplay: true, fremdev: this.fremdevEnabled(), shotView: true, fremmusic: true } }
+    return { type: 'ready', protocol: PROTOCOL, modules: { fremplay: true, fremdev: this.fremdevEnabled(), shotView: true } }
   }
 
   connect(deviceId: string, name: string): void {
@@ -173,8 +154,6 @@ export class CompanionSession {
    */
   disconnect(deviceId: string): void {
     this.dev?.disconnect(deviceId)
-    // Unlike a share, a track does not outlive its socket: the next install's (or none) shows.
-    this.music?.forget(deviceId)
     if (!this.connected.delete(deviceId)) return
     this.foreign.delete(deviceId)
     this.changed()
@@ -183,7 +162,6 @@ export class CompanionSession {
   /** The device was unpaired: unlike a disconnect, whatever it was sharing ends now. */
   revoke(deviceId: string): void {
     this.dev?.forget(deviceId)
-    this.music?.forget(deviceId)
     const wasConnected = this.connected.delete(deviceId)
     this.foreign.delete(deviceId)
     this.names.delete(deviceId)
@@ -211,10 +189,6 @@ export class CompanionSession {
       case 'dev.shot':
         // Fremdev's; an install it does not know (no modules in its hello) is ignored there.
         return this.dev?.onMessage(deviceId, msg)
-      case 'music.state':
-        // An install that said hello in another protocol is not heard.
-        if (this.foreign.has(deviceId)) return
-        return this.music?.onState(deviceId, msg.track)
       case 'tab.started':
         return this.started(deviceId, msg.sessionId, msg.meta)
       case 'tab.meta': {
@@ -339,12 +313,10 @@ export class CompanionSession {
       this.foreign.add(deviceId)
       // A socket that replaced a Fremdev one leaves no rows behind it, nor a listing.
       this.dev?.forget(deviceId)
-      this.music?.forget(deviceId)
       if (session) this.send(deviceId, { type: 'tab.refused', sessionId: session.sessionId, reason: 'protocol' })
       return
     }
     this.dev?.connect(deviceId, this.names.get(deviceId) ?? '', modules)
-    this.music?.connect(deviceId)
     if (!session) return
     const current = this.share
     if (current && (current.deviceId !== deviceId || current.sessionId !== session.sessionId)) {
