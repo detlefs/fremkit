@@ -126,10 +126,13 @@ export type Runner = (file: string, args: string[]) => Promise<void>
 
 export const runProgram: Runner = (file, args) =>
   new Promise((resolve, reject) => {
-    execFile(file, args, { timeout: OPEN_TIMEOUT_MS }, (err, _stdout, stderr) => {
+    const child = execFile(file, args, { timeout: OPEN_TIMEOUT_MS }, (err, _stdout, stderr) => {
       if (err) reject(new Error(stderr.trim() || err.message))
       else resolve()
     })
+    // `shortcuts run` takes the shortcut's input from stdin when it is not a terminal and waits
+    // for its end: a pipe left open hangs any shortcut that reads input until the timeout.
+    child.stdin?.end()
   })
 
 /**

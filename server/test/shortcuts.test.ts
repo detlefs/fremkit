@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { createShortcutsProvider, argvFor, OpenPayloadSchema, resolveButton } from '../src/providers/shortcuts.js'
+import { createShortcutsProvider, argvFor, OpenPayloadSchema, resolveButton, runProgram } from '../src/providers/shortcuts.js'
 import type { InstanceLookup } from '../src/config/instances.js'
 
 const LOCAL = { loopback: true, paired: false }
@@ -59,6 +59,16 @@ describe('shortcuts argv', () => {
     expect(argvFor({ kind: 'url', target: 'https://example.com' })).toEqual(['/usr/bin/open', ['https://example.com']])
     expect(argvFor({ kind: 'shortcut', target: 'Good Morning' })).toEqual(['/usr/bin/shortcuts', ['run', 'Good Morning']])
   })
+})
+
+describe('runProgram', () => {
+  // `shortcuts run` reads the shortcut's input from stdin when it is not a terminal: a pipe left
+  // open made every shortcut that takes input hang until the timeout.
+  it('closes stdin, so a program reading it to the end finishes', async () => {
+    const started = Date.now()
+    await runProgram('/bin/cat', [])
+    expect(Date.now() - started).toBeLessThan(5_000)
+  }, 20_000)
 })
 
 describe('shortcuts open', () => {

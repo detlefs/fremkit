@@ -25,6 +25,7 @@ tagged `vX.Y.Z`.
 
 ### Fixed
 
+- **A Shortcuts button that runs a shortcut that reads input now works.** Such a shortcut (a *Run Shell Script* that passes its input to stdin, for one) waited for input that never came, and the button turned red after fifteen seconds.
 - **The mouse no longer gets lost on the Edge after a touch.**
   - A touch on the Edge moves the pointer there and hides it, and its end puts the pointer back.
   - When that end never arrived (the Mac fell asleep, or the panel reconnected, mid-touch), the pointer stayed on the Edge, hidden, and the mouse's clicks landed on the dashboard.
